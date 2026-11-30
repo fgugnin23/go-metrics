@@ -108,6 +108,7 @@ func TestParse_Errors(t *testing.T) {
 	}{
 		{name: "unknown flag", args: []string{"-unknown"}},
 		{name: "missing address", args: []string{"-a"}},
+		{name: "missing database DSN", args: []string{"-d"}},
 	}
 
 	for _, test := range tests {
@@ -131,6 +132,32 @@ func TestParse_Help(t *testing.T) {
 
 	_, err := Parse([]string{"-h"}, getenv)
 	assert.ErrorIs(t, err, flag.ErrHelp)
+}
+
+func TestDatabaseDSN(t *testing.T) {
+	const flagDSN = "postgres://localhost/from_flag"
+	const envDSN = "host=localhost dbname=from_env"
+	for _, tt := range []struct {
+		name string
+		args []string
+		env  map[string]string
+		want string
+	}{
+		{name: "unset"},
+		{name: "flag only", args: []string{"-d", flagDSN}, want: flagDSN},
+		{name: "environment only", env: map[string]string{"DATABASE_DSN": envDSN}, want: envDSN},
+		{name: "environment overrides flag", args: []string{"-d", flagDSN}, env: map[string]string{"DATABASE_DSN": envDSN}, want: envDSN},
+		{name: "empty environment uses flag", args: []string{"-d", flagDSN}, env: map[string]string{"DATABASE_DSN": ""}, want: flagDSN},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg, err := Parse(tt.args, func(key string) (string, bool) {
+				value, ok := tt.env[key]
+				return value, ok
+			})
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, cfg.DatabaseDSN)
+		})
+	}
 }
 
 func TestPersistenceConfig(t *testing.T) {
