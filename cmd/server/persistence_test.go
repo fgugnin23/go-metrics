@@ -33,7 +33,7 @@ func TestStartupRestore(t *testing.T) {
 			if tt.data != "" {
 				require.NoError(t, os.WriteFile(path, []byte(tt.data), 0600))
 			}
-			server, err := newServer(config.Config{RunAddr: "localhost:8080", FileStoragePath: path, Restore: tt.restore}, zerolog.Nop())
+			server, err := newServer(config.Config{RunAddr: "localhost:8080", FileStoragePath: path, Restore: tt.restore}, zerolog.Nop(), nil)
 			if tt.invalid {
 				require.Error(t, err)
 				assert.Nil(t, server)
@@ -64,7 +64,7 @@ func TestStartupRestore(t *testing.T) {
 		})
 	}
 	t.Run("unreadable file prevents startup", func(t *testing.T) {
-		server, err := newServer(config.Config{FileStoragePath: t.TempDir(), Restore: true}, zerolog.Nop())
+		server, err := newServer(config.Config{FileStoragePath: t.TempDir(), Restore: true}, zerolog.Nop(), nil)
 		require.Error(t, err)
 		assert.Nil(t, server)
 	})
@@ -72,7 +72,7 @@ func TestStartupRestore(t *testing.T) {
 
 func TestServerSavesAfterUpdate(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "metrics.json")
-	server, err := newServer(config.Config{FileStoragePath: path, Restore: true}, zerolog.Nop())
+	server, err := newServer(config.Config{FileStoragePath: path, Restore: true}, zerolog.Nop(), nil)
 	require.NoError(t, err)
 	response := httptest.NewRecorder()
 	server.Handler.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/update/counter/count/42", nil))
@@ -98,7 +98,7 @@ func TestPeriodicPersistence(t *testing.T) {
 	logFile, err := os.Create(logPath)
 	require.NoError(t, err)
 	defer logFile.Close()
-	_, err = newServer(config.Config{FileStoragePath: path, StoreInterval: 20 * time.Millisecond}, zerolog.New(logFile))
+	_, err = newServer(config.Config{FileStoragePath: path, StoreInterval: 20 * time.Millisecond}, zerolog.New(logFile), nil)
 	require.NoError(t, err)
 	waitFor := func(check func() bool) {
 		t.Helper()
