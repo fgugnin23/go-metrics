@@ -1,14 +1,16 @@
 package service
 
-import models "github.com/fgugnin23/go-metrics/internal/model"
+import (
+	"context"
+	"sync"
+
+	models "github.com/fgugnin23/go-metrics/internal/model"
+)
 
 type Storage interface {
-	SetGaugeValue(name string, value float64)
-	SetCounterValue(name string, value int64)
-	GetGaugeValue(name string) (float64, bool)
-	GetCounterValue(name string) (int64, bool)
-	GetGaugeMetrics() map[string]float64
-	GetCounterMetrics() map[string]int64
+	Update(ctx context.Context, metric models.Metrics) (models.Metrics, error)
+	Get(ctx context.Context, metricType, name string) (models.Metrics, error)
+	List(ctx context.Context) ([]models.Metrics, error)
 }
 
 type SnapshotWriter interface {
@@ -19,6 +21,7 @@ type MetricsService struct {
 	storage      Storage
 	writer       SnapshotWriter
 	saveOnUpdate bool
+	saveMu       sync.Mutex
 }
 
 func NewMetricsService(storage Storage) *MetricsService {
@@ -29,74 +32,60 @@ func NewPersistentMetricsService(storage Storage, writer SnapshotWriter, saveOnU
 	return &MetricsService{storage: storage, writer: writer, saveOnUpdate: saveOnUpdate}
 }
 
-func (service *MetricsService) Save() error {
+func (service *MetricsService) Save(ctx context.Context) error {
 	if service.writer == nil {
 		return nil
 	}
-	return service.writer.Save(service.ListMetrics())
-}
-
-func (service *MetricsService) UpdateMetric(metric models.Metrics) error {
-	if err := validateMetric(metric.MType, metric.ID); err != nil {
+	service.saveMu.Lock()
+	defer service.saveMu.Unlock()
+	metrics, err := service.storage.List(ctx)
+	if err != nil {
 		return err
 	}
+	return service.writer.Save(metrics)
+}
 
+func (service *MetricsService) UpdateMetric(ctx context.Context, metric models.Metrics) (models.Metrics, error) {
+	if err := validateMetric(metric.MType, metric.ID); err != nil {
+		return models.Metrics{}, err
+	}
+
+	metric.Hash = ""
 	switch metric.MType {
 	case models.Gauge:
 		if metric.Value == nil {
-			return models.ErrInvalidMetricValue
+			return models.Metrics{}, models.ErrInvalidMetricValue
 		}
-		service.storage.SetGaugeValue(metric.ID, *metric.Value)
+		metric.Delta = nil
 	case models.Counter:
 		if metric.Delta == nil {
-			return models.ErrInvalidMetricValue
+			return models.Metrics{}, models.ErrInvalidMetricValue
 		}
-		service.storage.SetCounterValue(metric.ID, *metric.Delta)
+		metric.Value = nil
 	}
 
-	if service.saveOnUpdate {
-		return service.Save()
+	updated, err := service.storage.Update(ctx, metric)
+	if err != nil {
+		return models.Metrics{}, err
 	}
-	return nil
+	if service.saveOnUpdate {
+		if err := service.Save(ctx); err != nil {
+			return models.Metrics{}, err
+		}
+	}
+	return updated, nil
 }
 
-func (service *MetricsService) GetMetric(metricType, name string) (models.Metrics, error) {
+func (service *MetricsService) GetMetric(ctx context.Context, metricType, name string) (models.Metrics, error) {
 	if err := validateMetric(metricType, name); err != nil {
 		return models.Metrics{}, err
 	}
 
-	metric := models.Metrics{ID: name, MType: metricType}
-	switch metricType {
-	case models.Gauge:
-		value, ok := service.storage.GetGaugeValue(name)
-		if !ok {
-			return models.Metrics{}, models.ErrMetricNotFound
-		}
-		metric.Value = &value
-	case models.Counter:
-		value, ok := service.storage.GetCounterValue(name)
-		if !ok {
-			return models.Metrics{}, models.ErrMetricNotFound
-		}
-		metric.Delta = &value
-	}
-
-	return metric, nil
+	return service.storage.Get(ctx, metricType, name)
 }
 
-func (service *MetricsService) ListMetrics() []models.Metrics {
-	gauges := service.storage.GetGaugeMetrics()
-	counters := service.storage.GetCounterMetrics()
-	metrics := make([]models.Metrics, 0, len(gauges)+len(counters))
-
-	for name, value := range gauges {
-		metrics = append(metrics, models.Metrics{ID: name, MType: models.Gauge, Value: &value})
-	}
-	for name, value := range counters {
-		metrics = append(metrics, models.Metrics{ID: name, MType: models.Counter, Delta: &value})
-	}
-
-	return metrics
+func (service *MetricsService) ListMetrics(ctx context.Context) ([]models.Metrics, error) {
+	return service.storage.List(ctx)
 }
 
 func validateMetric(metricType, name string) error {

@@ -18,39 +18,39 @@ func TestParse(t *testing.T) {
 		env  map[string]string
 		want Config
 	}{
-		{name: "defaults", want: Config{StoreInterval: 300 * time.Second, FileStoragePath: "metrics.json", Restore: true, RunAddr: "localhost:8080"}},
-		{name: "custom address", args: []string{"-a", "127.0.0.1:9090"}, want: Config{StoreInterval: 300 * time.Second, FileStoragePath: "metrics.json", Restore: true, RunAddr: "127.0.0.1:9090"}},
+		{name: "defaults", want: Config{StoreInterval: 300 * time.Second, Restore: true, RunAddr: "localhost:8080"}},
+		{name: "custom address", args: []string{"-a", "127.0.0.1:9090"}, want: Config{StoreInterval: 300 * time.Second, Restore: true, RunAddr: "127.0.0.1:9090"}},
 		{
 			name: "environment only",
 			env:  map[string]string{EnvAddress: "127.0.0.1:9091"},
-			want: Config{StoreInterval: 300 * time.Second, FileStoragePath: "metrics.json", Restore: true, RunAddr: "127.0.0.1:9091"},
+			want: Config{StoreInterval: 300 * time.Second, Restore: true, RunAddr: "127.0.0.1:9091"},
 		},
 		{
 			name: "environment overrides flag",
 			args: []string{"-a", "127.0.0.1:9090"},
 			env:  map[string]string{EnvAddress: "127.0.0.1:9091"},
-			want: Config{StoreInterval: 300 * time.Second, FileStoragePath: "metrics.json", Restore: true, RunAddr: "127.0.0.1:9091"},
+			want: Config{StoreInterval: 300 * time.Second, Restore: true, RunAddr: "127.0.0.1:9091"},
 		},
 		{
 			name: "empty environment uses flag",
 			args: []string{"-a", "127.0.0.1:9090"},
 			env:  map[string]string{EnvAddress: ""},
-			want: Config{StoreInterval: 300 * time.Second, FileStoragePath: "metrics.json", Restore: true, RunAddr: "127.0.0.1:9090"},
+			want: Config{StoreInterval: 300 * time.Second, Restore: true, RunAddr: "127.0.0.1:9090"},
 		},
 		{
 			name: "empty environment uses default",
 			env:  map[string]string{EnvAddress: ""},
-			want: Config{StoreInterval: 300 * time.Second, FileStoragePath: "metrics.json", Restore: true, RunAddr: "localhost:8080"},
+			want: Config{StoreInterval: 300 * time.Second, Restore: true, RunAddr: "localhost:8080"},
 		},
 		{
 			name: "listen on all interfaces",
 			env:  map[string]string{EnvAddress: ":9090"},
-			want: Config{StoreInterval: 300 * time.Second, FileStoragePath: "metrics.json", Restore: true, RunAddr: ":9090"},
+			want: Config{StoreInterval: 300 * time.Second, Restore: true, RunAddr: ":9090"},
 		},
 		{
 			name: "IPv6 address",
 			env:  map[string]string{EnvAddress: "[::1]:9090"},
-			want: Config{StoreInterval: 300 * time.Second, FileStoragePath: "metrics.json", Restore: true, RunAddr: "[::1]:9090"},
+			want: Config{StoreInterval: 300 * time.Second, Restore: true, RunAddr: "[::1]:9090"},
 		},
 	}
 
@@ -88,9 +88,9 @@ func TestParse_IndependentCalls(t *testing.T) {
 	third, err := Parse(nil, getenv)
 	require.NoError(t, err)
 
-	assert.Equal(t, Config{StoreInterval: 300 * time.Second, FileStoragePath: "metrics.json", Restore: true, RunAddr: "127.0.0.1:9090"}, first)
-	assert.Equal(t, Config{StoreInterval: 300 * time.Second, FileStoragePath: "metrics.json", Restore: true, RunAddr: "127.0.0.1:9091"}, second)
-	assert.Equal(t, Config{StoreInterval: 300 * time.Second, FileStoragePath: "metrics.json", Restore: true, RunAddr: "localhost:8080"}, third)
+	assert.Equal(t, Config{StoreInterval: 300 * time.Second, Restore: true, RunAddr: "127.0.0.1:9090"}, first)
+	assert.Equal(t, Config{StoreInterval: 300 * time.Second, Restore: true, RunAddr: "127.0.0.1:9091"}, second)
+	assert.Equal(t, Config{StoreInterval: 300 * time.Second, Restore: true, RunAddr: "localhost:8080"}, third)
 }
 
 func TestParse_Errors(t *testing.T) {
@@ -148,6 +148,7 @@ func TestDatabaseDSN(t *testing.T) {
 		{name: "environment only", env: map[string]string{"DATABASE_DSN": envDSN}, want: envDSN},
 		{name: "environment overrides flag", args: []string{"-d", flagDSN}, env: map[string]string{"DATABASE_DSN": envDSN}, want: envDSN},
 		{name: "empty environment uses flag", args: []string{"-d", flagDSN}, env: map[string]string{"DATABASE_DSN": ""}, want: flagDSN},
+		{name: "empty flag and environment", args: []string{"-d", ""}, env: map[string]string{"DATABASE_DSN": ""}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			cfg, err := Parse(tt.args, func(key string) (string, bool) {
@@ -172,16 +173,14 @@ func TestPersistenceConfig(t *testing.T) {
 	tests := []testCase{
 		{name: "flags", args: []string{"-f", "custom.json", "-r=false"}, path: "custom.json"},
 		{name: "environment overrides flags", args: []string{"-f", "flag.json", "-r=false"}, env: map[string]string{EnvFileStoragePath: "env.json", EnvRestore: "true"}, path: "env.json", restore: true},
-		{name: "environment false", env: map[string]string{EnvRestore: "false"}, path: "metrics.json"},
+		{name: "environment false", env: map[string]string{EnvRestore: "false"}},
+		{name: "empty path environment uses flag", args: []string{"-f", "metrics.json"}, env: map[string]string{EnvFileStoragePath: ""}, path: "metrics.json", restore: true},
+		{name: "empty path environment", env: map[string]string{EnvFileStoragePath: ""}, restore: true},
+		{name: "empty path flag", args: []string{"-f", ""}, restore: true},
+		{name: "empty restore environment", env: map[string]string{EnvRestore: ""}, invalid: true},
+		{name: "invalid restore env", env: map[string]string{EnvRestore: "maybe"}, invalid: true},
+		{name: "invalid restore flag", args: []string{"-r=maybe"}, invalid: true},
 	}
-	for _, key := range []string{EnvFileStoragePath, EnvRestore} {
-		tests = append(tests, testCase{name: "empty " + key, env: map[string]string{key: ""}, invalid: true})
-	}
-	tests = append(tests,
-		testCase{name: "invalid restore env", env: map[string]string{EnvRestore: "maybe"}, invalid: true},
-		testCase{name: "invalid restore flag", args: []string{"-r=maybe"}, invalid: true},
-		testCase{name: "empty path flag", args: []string{"-f", ""}, invalid: true},
-	)
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			cfg, err := Parse(tt.args, func(key string) (string, bool) { v, ok := tt.env[key]; return v, ok })

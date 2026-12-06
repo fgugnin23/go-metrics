@@ -20,6 +20,7 @@ import (
 	"github.com/fgugnin23/go-metrics/internal/handler"
 	"github.com/fgugnin23/go-metrics/internal/repository"
 	"github.com/fgugnin23/go-metrics/internal/service"
+	"github.com/fgugnin23/go-metrics/migrations"
 )
 
 func main() {
@@ -44,20 +45,24 @@ func main() {
 }
 
 func run(ctx context.Context, cfg config.Config, logger zerolog.Logger) error {
-	var pingDatabase func(context.Context) error
-
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	var pool *pgxpool.Pool
 	if cfg.DatabaseDSN != "" {
-		pool, err := pgxpool.New(ctx, cfg.DatabaseDSN)
+		var err error
+		pool, err = pgxpool.New(ctx, cfg.DatabaseDSN)
 		if err != nil {
 			return errors.New("invalid PostgreSQL connection settings (DATABASE_DSN or -d)")
 		}
 		defer pool.Close()
-		pingDatabase = pool.Ping
+		if err := migrations.Up(ctx, pool); err != nil {
+			return fmt.Errorf("apply PostgreSQL migrations: %w", err)
+		}
 	}
 
-	server, err := newServer(cfg, logger, pingDatabase)
+	server, err := newServer(ctx, cfg, logger, pool)
 	if err != nil {
-		return fmt.Errorf("failed to restore metrics: %w", err)
+		return err
 	}
 	defer server.Close()
 
@@ -75,35 +80,50 @@ func run(ctx context.Context, cfg config.Config, logger zerolog.Logger) error {
 	}
 }
 
-func newServer(cfg config.Config, logger zerolog.Logger, pingDatabase func(context.Context) error) (*http.Server, error) {
-	storage := repository.NewMemStorage()
-	file := repository.NewFileStorage(cfg.FileStoragePath)
-	if cfg.Restore {
-		metrics, err := file.Load()
-		if err != nil {
-			return nil, err
+func newServer(ctx context.Context, cfg config.Config, logger zerolog.Logger, pool *pgxpool.Pool) (*http.Server, error) {
+	var metricsService *service.MetricsService
+	var pingDatabase func(context.Context) error
+	switch {
+	case pool != nil:
+		metricsService = service.NewMetricsService(repository.NewPostgresStorage(pool))
+		pingDatabase = pool.Ping
+	case cfg.FileStoragePath != "":
+		storage := repository.NewMemStorage()
+		file := repository.NewFileStorage(cfg.FileStoragePath)
+		if cfg.Restore {
+			metrics, err := file.Load()
+			if err != nil {
+				return nil, fmt.Errorf("restore metrics: %w", err)
+			}
+			if err := storage.Restore(metrics); err != nil {
+				return nil, fmt.Errorf("restore metrics: %w", err)
+			}
 		}
-		if err := storage.Restore(metrics); err != nil {
-			return nil, err
+		metricsService = service.NewPersistentMetricsService(storage, file, cfg.StoreInterval == 0)
+		if cfg.StoreInterval > 0 {
+			go savePeriodically(ctx, cfg.StoreInterval, metricsService.Save, logger)
 		}
+	default:
+		metricsService = service.NewMetricsService(repository.NewMemStorage())
 	}
-	metricsService := service.NewPersistentMetricsService(storage, file, cfg.StoreInterval == 0)
-	server := &http.Server{
+	return &http.Server{
 		Addr:     cfg.RunAddr,
 		Handler:  handler.NewRouterWithDatabase(metricsService, logger, pingDatabase),
 		ErrorLog: log.New(infoLogWriter{logger: logger}, "", 0),
-	}
-	if cfg.StoreInterval > 0 {
-		go savePeriodically(cfg.StoreInterval, metricsService.Save, logger)
-	}
-	return server, nil
+	}, nil
 }
 
-func savePeriodically(interval time.Duration, save func() error, logger zerolog.Logger) {
+func savePeriodically(ctx context.Context, interval time.Duration, save func(context.Context) error, logger zerolog.Logger) {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
 	for {
-		time.Sleep(interval)
-		if err := save(); err != nil {
-			logger.Info().Err(err).Msg("failed to save metrics; will retry after the interval")
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if err := save(ctx); err != nil {
+				logger.Info().Err(err).Msg("failed to save metrics; will retry after the interval")
+			}
 		}
 	}
 }

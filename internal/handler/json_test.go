@@ -120,15 +120,14 @@ func TestJSONMetrics_RejectsInvalidRequests(t *testing.T) {
 			for _, test := range tests {
 				t.Run(test.name, func(t *testing.T) {
 					storage := repository.NewMemStorage()
-					storage.SetGaugeValue("Alloc", 10)
-					storage.SetCounterValue("PollCount", 20)
+					want := []models.Metrics{testGauge("Alloc", 10), testCounter("PollCount", 20)}
+					require.NoError(t, storage.Restore(want))
 					router := NewRouter(service.NewMetricsService(storage), zerolog.Nop())
 
 					response := postJSON(t, router, path, test.body)
 
 					assert.Equal(t, test.status, response.Code)
-					assert.Equal(t, map[string]float64{"Alloc": 10}, storage.GetGaugeMetrics())
-					assert.Equal(t, map[string]int64{"PollCount": 20}, storage.GetCounterMetrics())
+					assertStoredMetrics(t, storage, want...)
 				})
 			}
 		})
@@ -148,8 +147,7 @@ func TestUpdateJSON_RequiresValue(t *testing.T) {
 			storage := repository.NewMemStorage()
 			router := NewRouter(service.NewMetricsService(storage), zerolog.Nop())
 			assert.Equal(t, http.StatusBadRequest, postJSON(t, router, "/update", body).Code)
-			assert.Empty(t, storage.GetGaugeMetrics())
-			assert.Empty(t, storage.GetCounterMetrics())
+			assertStoredMetrics(t, storage)
 		})
 	}
 }
@@ -191,9 +189,18 @@ func TestJSONMetrics_ServiceFailure(t *testing.T) {
 	assert.Len(t, metrics.getCalls, 1, "failed update must not read the metric")
 }
 
+func TestUpdateJSONReturnsWriteResult(t *testing.T) {
+	metrics := &mockService{updateResult: testCounter("count", 42)}
+	response := postJSON(t, NewRouter(metrics, zerolog.Nop()), "/update", `{"type":"counter","id":"count","delta":1}`)
+	require.Equal(t, http.StatusOK, response.Code)
+	assert.JSONEq(t, `{"type":"counter","id":"count","delta":42}`, response.Body.String())
+	assert.Empty(t, metrics.getCalls)
+}
+
 func TestGetJSON_UnencodableValue(t *testing.T) {
 	storage := repository.NewMemStorage()
-	storage.SetGaugeValue("NonFinite", math.Inf(1))
+	_, err := storage.Update(t.Context(), testGauge("NonFinite", math.Inf(1)))
+	require.NoError(t, err)
 	router := NewRouter(service.NewMetricsService(storage), zerolog.Nop())
 	response := postJSON(t, router, "/value", `{"id":"NonFinite","type":"gauge"}`)
 	assert.Equal(t, http.StatusInternalServerError, response.Code)
