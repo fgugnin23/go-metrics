@@ -48,7 +48,9 @@ func TestUpdatesSaveBeforeResponse(t *testing.T) {
 					require.Equal(t, http.StatusOK, response.Code)
 					saved, err := file.Load()
 					require.NoError(t, err)
-					assert.ElementsMatch(t, metrics.ListMetrics(), saved)
+					current, err := metrics.ListMetrics(t.Context())
+					require.NoError(t, err)
+					assert.ElementsMatch(t, current, saved)
 					if jsonRoute {
 						assert.Equal(t, "application/json", response.Header().Get("Content-Type"))
 					} else {
@@ -66,7 +68,7 @@ func TestUpdatesSaveBeforeResponse(t *testing.T) {
 			require.NoError(t, os.Remove(path))
 			require.NoError(t, os.Mkdir(path, 0700))
 			assert.Equal(t, http.StatusInternalServerError, update(models.Counter, "7").Code)
-			metric, err := metrics.GetMetric(models.Counter, "metric")
+			metric, err := metrics.GetMetric(t.Context(), models.Counter, "metric")
 			require.NoError(t, err)
 			assert.Equal(t, int64(12), *metric.Delta)
 		})

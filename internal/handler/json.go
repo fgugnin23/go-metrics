@@ -18,12 +18,7 @@ func (handler MetricsHandler) UpdateJSON(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	if err := handler.service.UpdateMetric(metric); err != nil {
-		handler.writeServiceError(w, err)
-		return
-	}
-
-	metric, err = handler.service.GetMetric(metric.MType, metric.ID)
+	metric, err = handler.service.UpdateMetric(r.Context(), metric)
 	if err != nil {
 		handler.writeServiceError(w, err)
 		return
@@ -41,7 +36,7 @@ func (handler MetricsHandler) GetJSON(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	metric, err = handler.service.GetMetric(metric.MType, metric.ID)
+	metric, err = handler.service.GetMetric(r.Context(), metric.MType, metric.ID)
 	if err != nil {
 		handler.writeServiceError(w, err)
 		return
