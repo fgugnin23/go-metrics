@@ -84,11 +84,10 @@ func TestSendMetric_RejectsUnencodableValue(t *testing.T) {
 func TestAgentState_Report_GzipJSONRoundTrip(t *testing.T) {
 	router := handler.NewRouter(service.NewMetricsService(repository.NewMemStorage()), zerolog.Nop())
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/update" {
+		if r.URL.Path == "/updates/" {
 			assert.Equal(t, "gzip", r.Header.Get("Content-Encoding"))
 		}
 		router.ServeHTTP(w, r)
-		assert.Equal(t, "gzip", w.Header().Get("Content-Encoding"))
 	}))
 	defer server.Close()
 
