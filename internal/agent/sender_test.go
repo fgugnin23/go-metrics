@@ -27,6 +27,16 @@ type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
+type trackedResponseBody struct {
+	io.Reader
+	closed bool
+}
+
+func (b *trackedResponseBody) Close() error {
+	b.closed = true
+	return nil
+}
+
 func TestReportRetriesDialFailure(t *testing.T) {
 	for _, path := range []string{"/updates/", "/update"} {
 		t.Run(path, func(t *testing.T) {
@@ -76,6 +86,7 @@ func TestRetryAfterRedirect(t *testing.T) {
 	t.Parallel()
 	var paths []string
 	var bodies [][]byte
+	failedBody := &trackedResponseBody{Reader: strings.NewReader("")}
 	client := http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		body, err := io.ReadAll(req.Body)
 		_ = req.Body.Close()
@@ -88,8 +99,9 @@ func TestRetryAfterRedirect(t *testing.T) {
 		case 1:
 			return &http.Response{StatusCode: http.StatusTemporaryRedirect, Header: http.Header{"Location": {"/new"}}, Body: http.NoBody}, nil
 		case 2:
-			return nil, &net.OpError{Op: "dial", Err: syscall.ECONNREFUSED}
+			return &http.Response{Body: failedBody}, &net.OpError{Op: "dial", Err: syscall.ECONNREFUSED}
 		default:
+			assert.True(t, failedBody.closed, "close the failed response body before retrying")
 			return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody}, nil
 		}
 	})}

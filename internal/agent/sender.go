@@ -102,9 +102,15 @@ func (t *retryTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 			}
 			attempt.Body = body
 		}
-		var err error
-		resp, err = t.base.RoundTrip(attempt)
-		return err
+		attemptResp, err := t.base.RoundTrip(attempt)
+		if err != nil {
+			if attemptResp != nil && attemptResp.Body != nil {
+				_ = attemptResp.Body.Close()
+			}
+			return err
+		}
+		resp = attemptResp
+		return nil
 	})
 	return resp, err
 }
