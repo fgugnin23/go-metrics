@@ -85,8 +85,9 @@ func newServer(ctx context.Context, cfg config.Config, logger zerolog.Logger, po
 	var pingDatabase func(context.Context) error
 	switch {
 	case pool != nil:
-		metricsService = service.NewMetricsService(repository.NewPostgresStorage(pool))
-		pingDatabase = pool.Ping
+		storage := repository.NewPostgresStorage(pool)
+		metricsService = service.NewMetricsService(storage)
+		pingDatabase = storage.Ping
 	case cfg.FileStoragePath != "":
 		storage := repository.NewMemStorage()
 		file := repository.NewFileStorage(cfg.FileStoragePath)

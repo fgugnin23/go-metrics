@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	models "github.com/fgugnin23/go-metrics/internal/model"
+	"github.com/fgugnin23/go-metrics/internal/retry"
 )
 
 func sendMetric(client http.Client, baseURL string, metric models.Metrics) error {
@@ -17,7 +18,7 @@ func sendMetric(client http.Client, baseURL string, metric models.Metrics) error
 	if err != nil {
 		return fmt.Errorf("encode metric %s: %w", metric.ID, err)
 	}
-	_, err = postGzipJSON(&client, baseURL, "/update", body)
+	_, err = postGzipJSON(client, baseURL, "/update", body)
 	return err
 }
 
@@ -31,10 +32,10 @@ func sendBatch(client http.Client, baseURL string, metrics []models.Metrics) (in
 	}
 
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	return postGzipJSON(&client, baseURL, "/updates/", body)
+	return postGzipJSON(client, baseURL, "/updates/", body)
 }
 
-func postGzipJSON(client *http.Client, baseURL, path string, body []byte) (int, error) {
+func postGzipJSON(client http.Client, baseURL, path string, body []byte) (int, error) {
 	url := strings.TrimRight(baseURL, "/") + path
 	var compressed bytes.Buffer
 	writer := gzip.NewWriter(&compressed)
@@ -53,6 +54,11 @@ func postGzipJSON(client *http.Client, baseURL, path string, body []byte) (int, 
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Content-Encoding", "gzip")
 
+	transport := client.Transport
+	if transport == nil {
+		transport = http.DefaultTransport
+	}
+	client.Transport = &retryTransport{base: transport}
 	resp, err := client.Do(req)
 	if err != nil {
 		return 0, fmt.Errorf("send request %s: %w", url, err)
@@ -66,4 +72,39 @@ func postGzipJSON(client *http.Client, baseURL, path string, body []byte) (int, 
 	}
 
 	return resp.StatusCode, nil
+}
+
+type retryTransport struct {
+	base    http.RoundTripper
+	backoff retry.Backoff
+}
+
+func (t *retryTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	getBody := req.GetBody
+	if req.Body != nil {
+		defer req.Body.Close()
+		if getBody == nil {
+			body, err := io.ReadAll(req.Body)
+			if err != nil {
+				return nil, fmt.Errorf("read request body: %w", err)
+			}
+			getBody = func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(body)), nil }
+		}
+	}
+
+	var resp *http.Response
+	err := t.backoff.Do(req.Context(), retry.IsTransientDialError, func() error {
+		attempt := req.Clone(req.Context())
+		if getBody != nil {
+			body, err := getBody()
+			if err != nil {
+				return err
+			}
+			attempt.Body = body
+		}
+		var err error
+		resp, err = t.base.RoundTrip(attempt)
+		return err
+	})
+	return resp, err
 }

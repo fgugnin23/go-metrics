@@ -1,13 +1,16 @@
 package agent
 
 import (
+	"bytes"
 	"compress/gzip"
 	"encoding/json"
 	"io"
 	"math"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/rs/zerolog"
@@ -19,6 +22,85 @@ import (
 	"github.com/fgugnin23/go-metrics/internal/repository"
 	"github.com/fgugnin23/go-metrics/internal/service"
 )
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestReportRetriesDialFailure(t *testing.T) {
+	for _, path := range []string{"/updates/", "/update"} {
+		t.Run(path, func(t *testing.T) {
+			t.Parallel()
+			rec := &recorder{}
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+				if path == "/update" && req.URL.Path == "/updates/" {
+					w.WriteHeader(http.StatusNotFound)
+					return
+				}
+				rec.ServeHTTP(w, req)
+			}))
+			defer server.Close()
+
+			client := *server.Client()
+			base := client.Transport
+			var attempts [][]byte
+			client.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				if req.URL.Path != path {
+					return base.RoundTrip(req)
+				}
+				body, err := io.ReadAll(req.Body)
+				_ = req.Body.Close()
+				if err != nil {
+					return nil, err
+				}
+				attempts = append(attempts, body)
+				if len(attempts) == 1 {
+					return nil, &net.OpError{Op: "dial", Err: syscall.ECONNREFUSED}
+				}
+				req.Body = io.NopCloser(bytes.NewReader(body))
+				return base.RoundTrip(req)
+			})
+
+			state := agentState{pollCount: CounterMetric{name: "PollCount", value: 7}}
+			require.Empty(t, state.report(client, SenderConfig{ServerBaseURL: server.URL}))
+			require.Len(t, attempts, 2)
+			assert.NotEmpty(t, attempts[0])
+			assert.Equal(t, attempts[0], attempts[1])
+			assert.Equal(t, []int64{7}, pollCountValues(rec))
+			assert.Zero(t, state.pollCount.value)
+		})
+	}
+}
+
+func TestRetryAfterRedirect(t *testing.T) {
+	t.Parallel()
+	var paths []string
+	var bodies [][]byte
+	client := http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		body, err := io.ReadAll(req.Body)
+		_ = req.Body.Close()
+		if err != nil {
+			return nil, err
+		}
+		paths = append(paths, req.URL.Path)
+		bodies = append(bodies, body)
+		switch len(paths) {
+		case 1:
+			return &http.Response{StatusCode: http.StatusTemporaryRedirect, Header: http.Header{"Location": {"/new"}}, Body: http.NoBody}, nil
+		case 2:
+			return nil, &net.OpError{Op: "dial", Err: syscall.ECONNREFUSED}
+		default:
+			return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody}, nil
+		}
+	})}
+	delta := int64(2)
+	err := sendMetric(client, "http://metrics.test", models.Metrics{ID: "PollCount", MType: models.Counter, Delta: &delta})
+	require.NoError(t, err)
+	require.Equal(t, []string{"/update", "/new", "/new"}, paths)
+	require.NotEmpty(t, bodies[0])
+	assert.Equal(t, bodies[0], bodies[1])
+	assert.Equal(t, bodies[0], bodies[2])
+}
 
 func TestSendMetric_GzipJSON(t *testing.T) {
 	zeroGauge, negativeGauge := 0.0, -0.125
