@@ -88,8 +88,7 @@ func TestNewRouter_GzipRequestsAndResponses(t *testing.T) {
 					require.Len(t, entries, 1)
 					assertRequestLog(t, entries[0], http.MethodPost, step.path, http.StatusOK, response.Body.Len())
 				}
-				assert.Equal(t, map[string]float64{"Alloc": 1.5}, storage.GetGaugeMetrics())
-				assert.Equal(t, map[string]int64{"PollCount": 5}, storage.GetCounterMetrics())
+				assertStoredMetrics(t, storage, testGauge("Alloc", 1.5), testCounter("PollCount", 5))
 			})
 		}
 	}
@@ -139,11 +138,14 @@ func TestNewRouter_GzipNegotiation(t *testing.T) {
 }
 
 func TestNewRouter_RejectsInvalidGzip(t *testing.T) {
-	validJSON := `{"id":"Alloc","type":"gauge","value":99}`
-	compressed := gzipBody(t, validJSON)
-	badChecksum := bytes.Clone(compressed)
-	badChecksum[len(badChecksum)-8] ^= 0xff
-	for _, path := range []string{"/update", "/value"} {
+	for _, path := range []string{"/update", "/value", "/updates/"} {
+		validJSON := `{"id":"Alloc","type":"gauge","value":99}`
+		if path == "/updates/" {
+			validJSON = "[" + validJSON + "]"
+		}
+		compressed := gzipBody(t, validJSON)
+		badChecksum := bytes.Clone(compressed)
+		badChecksum[len(badChecksum)-8] ^= 0xff
 		for _, test := range []struct {
 			name     string
 			body     []byte
@@ -161,7 +163,8 @@ func TestNewRouter_RejectsInvalidGzip(t *testing.T) {
 		} {
 			t.Run(path+"/"+test.name, func(t *testing.T) {
 				storage := repository.NewMemStorage()
-				storage.SetGaugeValue("Alloc", 10)
+				_, err := storage.Update(t.Context(), testGauge("Alloc", 10))
+				require.NoError(t, err)
 				router := NewRouter(service.NewMetricsService(storage), zerolog.Nop())
 				request := httptest.NewRequest(http.MethodPost, path, bytes.NewReader(test.body))
 				request.Header.Set("Content-Type", "application/json")
@@ -170,8 +173,7 @@ func TestNewRouter_RejectsInvalidGzip(t *testing.T) {
 				response := httptest.NewRecorder()
 				router.ServeHTTP(response, request)
 				assert.Equal(t, test.status, response.Code)
-				assert.Equal(t, map[string]float64{"Alloc": 10}, storage.GetGaugeMetrics())
-				assert.Empty(t, storage.GetCounterMetrics())
+				assertStoredMetrics(t, storage, testGauge("Alloc", 10))
 			})
 		}
 	}

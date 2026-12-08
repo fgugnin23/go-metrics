@@ -36,28 +36,41 @@ func (s *agentState) poll() {
 	}
 }
 
-func (s *agentState) report(client http.Client, cfg SenderConfig) []error {
-	var errs []error
+func (s *agentState) metrics() []models.Metrics {
+	metrics := make([]models.Metrics, 0, len(s.gauges)+2)
+	for _, gauge := range s.gauges {
+		metrics = append(metrics, models.Metrics{ID: gauge.name, MType: models.Gauge, Value: &gauge.value})
+	}
+	if counter := s.pollCount; counter.name != "" {
+		metrics = append(metrics, models.Metrics{ID: counter.name, MType: models.Counter, Delta: &counter.value})
+	}
+	if gauge := s.randomValue; gauge.name != "" {
+		metrics = append(metrics, models.Metrics{ID: gauge.name, MType: models.Gauge, Value: &gauge.value})
+	}
+	return metrics
+}
 
-	for _, gaugeMetric := range s.gauges {
-		metric := models.Metrics{ID: gaugeMetric.name, MType: models.Gauge, Value: &gaugeMetric.value}
+func (s *agentState) report(client http.Client, cfg SenderConfig) []error {
+	metrics := s.metrics()
+	status, err := sendBatch(client, cfg.ServerBaseURL, metrics)
+	if err == nil {
+		if status != 0 {
+			s.pollCount.value = 0
+		}
+		return nil
+	}
+	if status != http.StatusNotFound && status != http.StatusMethodNotAllowed {
+		return []error{err}
+	}
+
+	var errs []error
+	for _, metric := range metrics {
 		if err := sendMetric(client, cfg.ServerBaseURL, metric); err != nil {
 			errs = append(errs, err)
+		} else if metric.MType == models.Counter && metric.ID == s.pollCount.name {
+			s.pollCount.value = 0
 		}
 	}
-
-	pollCount := models.Metrics{ID: s.pollCount.name, MType: models.Counter, Delta: &s.pollCount.value}
-	if err := sendMetric(client, cfg.ServerBaseURL, pollCount); err != nil {
-		errs = append(errs, err)
-	} else {
-		s.pollCount.value = 0
-	}
-
-	randomValue := models.Metrics{ID: s.randomValue.name, MType: models.Gauge, Value: &s.randomValue.value}
-	if err := sendMetric(client, cfg.ServerBaseURL, randomValue); err != nil {
-		errs = append(errs, err)
-	}
-
 	return errs
 }
 
@@ -82,11 +95,13 @@ func RunWithConfig(collectorCfg CollectorConfig, senderCfg SenderConfig) {
 		state.poll()
 
 		if shouldReport(state.totalPolls, collectorCfg.PollInterval, senderCfg.ReportInterval) {
-			for _, err := range state.report(client, senderCfg) {
-				log.Println("Ошибка при отправке метрик: ", err.Error())
+			if errs := state.report(client, senderCfg); len(errs) != 0 {
+				for _, err := range errs {
+					log.Println("Ошибка при отправке метрик: ", err.Error())
+				}
+			} else {
+				log.Println("Метрики отправлены на сервер, опрос произошел: ", state.totalPolls, " раз")
 			}
-
-			log.Println("Метрики отправлены на сервер, опрос произошел: ", state.totalPolls, " раз")
 		}
 
 		time.Sleep(collectorCfg.PollInterval)
