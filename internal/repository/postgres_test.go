@@ -2,6 +2,7 @@ package repository
 
 import (
 	"fmt"
+	"math"
 	"os"
 	"slices"
 	"sync"
@@ -82,5 +83,33 @@ func TestPostgresPersistence(t *testing.T) {
 		assert.ElementsMatch(t, []models.Metrics{gauge("shared", 0), counter("shared", updates)}, all)
 		_, err = store.Get(t.Context(), models.Gauge, "missing")
 		assert.ErrorIs(t, err, models.ErrMetricNotFound)
+	})
+	t.Run("concurrent batches and single updates", func(t *testing.T) {
+		testConcurrentBatchUpdates(t, openStore(t))
+	})
+	t.Run("repeated keys in request order", func(t *testing.T) {
+		store := openStore(t)
+		err := store.UpdateBatch(t.Context(), []models.Metrics{
+			gauge("ordered", 1.5), counter("ordered", 2), gauge("ordered", 0), counter("ordered", -1),
+		})
+		require.NoError(t, err)
+		for _, want := range []models.Metrics{gauge("ordered", 0), counter("ordered", 1)} {
+			got, err := store.Get(t.Context(), want.MType, want.ID)
+			require.NoError(t, err)
+			assert.Equal(t, want, got)
+		}
+	})
+	t.Run("SQL error rolls back the whole batch", func(t *testing.T) {
+		store := openStore(t)
+		full := counter("z-overflow", math.MaxInt64)
+		_, err := store.Update(t.Context(), full)
+		require.NoError(t, err)
+		err = store.UpdateBatch(t.Context(), []models.Metrics{counter("a-rollback", 1), counter(full.ID, 1)})
+		require.Error(t, err)
+		_, err = store.Get(t.Context(), models.Counter, "a-rollback")
+		assert.ErrorIs(t, err, models.ErrMetricNotFound)
+		got, err := store.Get(t.Context(), full.MType, full.ID)
+		require.NoError(t, err)
+		assert.Equal(t, full, got)
 	})
 }

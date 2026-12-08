@@ -15,6 +15,7 @@ import (
 
 type MetricsService interface {
 	UpdateMetric(ctx context.Context, metric models.Metrics) (models.Metrics, error)
+	UpdateMetrics(ctx context.Context, metrics []models.Metrics) error
 	GetMetric(ctx context.Context, metricType, name string) (models.Metrics, error)
 	ListMetrics(ctx context.Context) ([]models.Metrics, error)
 }

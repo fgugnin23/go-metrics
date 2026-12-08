@@ -138,11 +138,14 @@ func TestNewRouter_GzipNegotiation(t *testing.T) {
 }
 
 func TestNewRouter_RejectsInvalidGzip(t *testing.T) {
-	validJSON := `{"id":"Alloc","type":"gauge","value":99}`
-	compressed := gzipBody(t, validJSON)
-	badChecksum := bytes.Clone(compressed)
-	badChecksum[len(badChecksum)-8] ^= 0xff
-	for _, path := range []string{"/update", "/value"} {
+	for _, path := range []string{"/update", "/value", "/updates/"} {
+		validJSON := `{"id":"Alloc","type":"gauge","value":99}`
+		if path == "/updates/" {
+			validJSON = "[" + validJSON + "]"
+		}
+		compressed := gzipBody(t, validJSON)
+		badChecksum := bytes.Clone(compressed)
+		badChecksum[len(badChecksum)-8] ^= 0xff
 		for _, test := range []struct {
 			name     string
 			body     []byte

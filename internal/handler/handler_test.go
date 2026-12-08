@@ -38,6 +38,11 @@ func (s *mockService) UpdateMetric(_ context.Context, metric models.Metrics) (mo
 	return s.updateResult, s.updateErr
 }
 
+func (s *mockService) UpdateMetrics(_ context.Context, metrics []models.Metrics) error {
+	s.updateCalls = append(s.updateCalls, metrics...)
+	return s.updateErr
+}
+
 func (s *mockService) GetMetric(_ context.Context, metricType, name string) (models.Metrics, error) {
 	s.getCalls = append(s.getCalls, struct {
 		metricType string

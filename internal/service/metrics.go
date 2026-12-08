@@ -9,6 +9,7 @@ import (
 
 type Storage interface {
 	Update(ctx context.Context, metric models.Metrics) (models.Metrics, error)
+	UpdateBatch(ctx context.Context, metrics []models.Metrics) error
 	Get(ctx context.Context, metricType, name string) (models.Metrics, error)
 	List(ctx context.Context) ([]models.Metrics, error)
 }
@@ -46,22 +47,9 @@ func (service *MetricsService) Save(ctx context.Context) error {
 }
 
 func (service *MetricsService) UpdateMetric(ctx context.Context, metric models.Metrics) (models.Metrics, error) {
-	if err := validateMetric(metric.MType, metric.ID); err != nil {
+	metric, err := metric.NormalizeUpdate()
+	if err != nil {
 		return models.Metrics{}, err
-	}
-
-	metric.Hash = ""
-	switch metric.MType {
-	case models.Gauge:
-		if metric.Value == nil {
-			return models.Metrics{}, models.ErrInvalidMetricValue
-		}
-		metric.Delta = nil
-	case models.Counter:
-		if metric.Delta == nil {
-			return models.Metrics{}, models.ErrInvalidMetricValue
-		}
-		metric.Value = nil
 	}
 
 	updated, err := service.storage.Update(ctx, metric)
@@ -76,8 +64,29 @@ func (service *MetricsService) UpdateMetric(ctx context.Context, metric models.M
 	return updated, nil
 }
 
+func (service *MetricsService) UpdateMetrics(ctx context.Context, metrics []models.Metrics) error {
+	if len(metrics) == 0 {
+		return nil
+	}
+	updates := make([]models.Metrics, len(metrics))
+	for i, metric := range metrics {
+		update, err := metric.NormalizeUpdate()
+		if err != nil {
+			return err
+		}
+		updates[i] = update
+	}
+	if err := service.storage.UpdateBatch(ctx, updates); err != nil {
+		return err
+	}
+	if service.saveOnUpdate {
+		return service.Save(ctx)
+	}
+	return nil
+}
+
 func (service *MetricsService) GetMetric(ctx context.Context, metricType, name string) (models.Metrics, error) {
-	if err := validateMetric(metricType, name); err != nil {
+	if err := models.ValidateMetricKey(metricType, name); err != nil {
 		return models.Metrics{}, err
 	}
 
@@ -86,15 +95,4 @@ func (service *MetricsService) GetMetric(ctx context.Context, metricType, name s
 
 func (service *MetricsService) ListMetrics(ctx context.Context) ([]models.Metrics, error) {
 	return service.storage.List(ctx)
-}
-
-func validateMetric(metricType, name string) error {
-	if metricType != models.Gauge && metricType != models.Counter {
-		return models.ErrInvalidMetricType
-	}
-	if name == "" {
-		return models.ErrInvalidMetricName
-	}
-
-	return nil
 }

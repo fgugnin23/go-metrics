@@ -21,8 +21,29 @@ func NewMemStorage() *MemStorage {
 }
 
 func (storage *MemStorage) Update(_ context.Context, metric models.Metrics) (models.Metrics, error) {
+	if err := metric.ValidateUpdate(); err != nil {
+		return models.Metrics{}, err
+	}
 	storage.mu.Lock()
 	defer storage.mu.Unlock()
+	return storage.applyUpdate(metric), nil
+}
+
+func (storage *MemStorage) UpdateBatch(_ context.Context, metrics []models.Metrics) error {
+	for _, metric := range metrics {
+		if err := metric.ValidateUpdate(); err != nil {
+			return err
+		}
+	}
+	storage.mu.Lock()
+	defer storage.mu.Unlock()
+	for _, metric := range metrics {
+		storage.applyUpdate(metric)
+	}
+	return nil
+}
+
+func (storage *MemStorage) applyUpdate(metric models.Metrics) models.Metrics {
 	switch metric.MType {
 	case models.Gauge:
 		storage.gaugeMetrics[metric.ID] = *metric.Value
@@ -30,10 +51,8 @@ func (storage *MemStorage) Update(_ context.Context, metric models.Metrics) (mod
 		total := storage.counterMetrics[metric.ID] + *metric.Delta
 		storage.counterMetrics[metric.ID] = total
 		metric.Delta = &total
-	default:
-		return models.Metrics{}, models.ErrInvalidMetricType
 	}
-	return metric, nil
+	return metric
 }
 
 func (storage *MemStorage) Get(_ context.Context, metricType, name string) (models.Metrics, error) {

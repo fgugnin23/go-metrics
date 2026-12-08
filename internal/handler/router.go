@@ -22,6 +22,7 @@ func NewRouterWithDatabase(service MetricsService, logger zerolog.Logger, pingDa
 
 	router.Get("/ping", databasePingHandler(pingDatabase))
 	router.Post("/update", metrics.UpdateJSON)
+	router.Post("/updates", metrics.UpdateBatchJSON)
 	router.Post("/value", metrics.GetJSON)
 	router.Post("/update/{metric_type}/{metric_name}/{metric_value}", metrics.Update)
 	router.Get("/value/{metric_type}/{metric_name}", metrics.Get)

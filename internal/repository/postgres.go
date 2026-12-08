@@ -3,6 +3,8 @@ package repository
 import (
 	"context"
 	"errors"
+	"slices"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -18,16 +20,36 @@ func NewPostgresStorage(pool *pgxpool.Pool) *PostgresStorage {
 	return &PostgresStorage{pool: pool}
 }
 
-func (storage *PostgresStorage) Update(ctx context.Context, metric models.Metrics) (models.Metrics, error) {
-	const query = `INSERT INTO metrics (type, id, value, delta) VALUES ($1, $2, $3, $4)
+const upsertMetric = `INSERT INTO metrics (type, id, value, delta) VALUES ($1, $2, $3, $4)
 		ON CONFLICT (type, id) DO UPDATE
-		SET value = EXCLUDED.value, delta = metrics.delta + EXCLUDED.delta
-		RETURNING value, delta`
-	err := storage.pool.QueryRow(ctx, query, metric.MType, metric.ID, metric.Value, metric.Delta).Scan(&metric.Value, &metric.Delta)
+		SET value = EXCLUDED.value, delta = metrics.delta + EXCLUDED.delta`
+
+func (storage *PostgresStorage) Update(ctx context.Context, metric models.Metrics) (models.Metrics, error) {
+	err := storage.pool.QueryRow(ctx, upsertMetric+" RETURNING value, delta", metric.MType, metric.ID, metric.Value, metric.Delta).Scan(&metric.Value, &metric.Delta)
 	if err != nil {
 		return models.Metrics{}, err
 	}
 	return metric, nil
+}
+
+func (storage *PostgresStorage) UpdateBatch(ctx context.Context, metrics []models.Metrics) error {
+	if len(metrics) == 0 {
+		return nil
+	}
+
+	ordered := slices.Clone(metrics)
+	slices.SortStableFunc(ordered, func(a, b models.Metrics) int {
+		if a.MType != b.MType {
+			return strings.Compare(a.MType, b.MType)
+		}
+		return strings.Compare(a.ID, b.ID)
+	})
+	var batch pgx.Batch
+	for _, metric := range ordered {
+		batch.Queue(upsertMetric, metric.MType, metric.ID, metric.Value, metric.Delta)
+	}
+
+	return storage.pool.SendBatch(ctx, &batch).Close()
 }
 
 func (storage *PostgresStorage) Get(ctx context.Context, metricType, name string) (models.Metrics, error) {

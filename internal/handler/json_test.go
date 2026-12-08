@@ -20,11 +20,16 @@ import (
 
 func postJSON(t *testing.T, router http.Handler, path, body string) *httptest.ResponseRecorder {
 	t.Helper()
+	recorder := postJSONRequest(router, path, body)
+	assert.Equal(t, "application/json", recorder.Header().Get("Content-Type"))
+	return recorder
+}
+
+func postJSONRequest(router http.Handler, path, body string) *httptest.ResponseRecorder {
 	request := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
 	request.Header.Set("Content-Type", "application/json")
 	recorder := httptest.NewRecorder()
 	router.ServeHTTP(recorder, request)
-	assert.Equal(t, "application/json", recorder.Header().Get("Content-Type"))
 	return recorder
 }
 

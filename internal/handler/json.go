@@ -12,31 +12,48 @@ import (
 func (handler MetricsHandler) UpdateJSON(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 
-	metric, err := decodeMetric(r.Body)
-	if err != nil {
+	var metric models.Metrics
+	if err := decodeJSON(r.Body, &metric); err != nil {
 		w.WriteHeader(http.StatusBadRequest)
 		return
 	}
 
-	metric, err = handler.service.UpdateMetric(r.Context(), metric)
+	metric, err := handler.service.UpdateMetric(r.Context(), metric)
 	if err != nil {
 		handler.writeServiceError(w, err)
 		return
 	}
 
 	handler.writeMetricJSON(w, metric)
+}
+
+func (handler MetricsHandler) UpdateBatchJSON(w http.ResponseWriter, r *http.Request) {
+	var metrics []models.Metrics
+	if err := decodeJSON(r.Body, &metrics); err != nil || metrics == nil {
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	if err := handler.service.UpdateMetrics(r.Context(), metrics); err != nil {
+		if errors.Is(err, models.ErrInvalidMetricName) {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		handler.writeServiceError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusOK)
 }
 
 func (handler MetricsHandler) GetJSON(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 
-	metric, err := decodeMetric(r.Body)
-	if err != nil {
+	var metric models.Metrics
+	if err := decodeJSON(r.Body, &metric); err != nil {
 		w.WriteHeader(http.StatusBadRequest)
 		return
 	}
 
-	metric, err = handler.service.GetMetric(r.Context(), metric.MType, metric.ID)
+	metric, err := handler.service.GetMetric(r.Context(), metric.MType, metric.ID)
 	if err != nil {
 		handler.writeServiceError(w, err)
 		return
@@ -45,16 +62,15 @@ func (handler MetricsHandler) GetJSON(w http.ResponseWriter, r *http.Request) {
 	handler.writeMetricJSON(w, metric)
 }
 
-func decodeMetric(body io.Reader) (models.Metrics, error) {
-	var metric models.Metrics
+func decodeJSON(body io.Reader, target any) error {
 	decoder := json.NewDecoder(body)
-	if err := decoder.Decode(&metric); err != nil {
-		return models.Metrics{}, err
+	if err := decoder.Decode(target); err != nil {
+		return err
 	}
 	if err := decoder.Decode(&struct{}{}); err != io.EOF {
-		return models.Metrics{}, errors.New("request body must contain a single JSON object")
+		return errors.New("request body must contain a single JSON value")
 	}
-	return metric, nil
+	return nil
 }
 
 func (handler MetricsHandler) writeMetricJSON(w http.ResponseWriter, metric models.Metrics) {
