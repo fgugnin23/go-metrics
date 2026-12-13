@@ -16,7 +16,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	models "github.com/fgugnin23/go-metrics/internal/model"
-	"github.com/fgugnin23/go-metrics/migrations"
 )
 
 func TestPostgresPersistence(t *testing.T) {
@@ -42,9 +41,10 @@ func TestPostgresPersistence(t *testing.T) {
 		pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
 		require.NoError(t, err)
 		t.Cleanup(pool.Close)
-		require.NoError(t, migrations.Up(t.Context(), pool))
+		store, err := NewPostgresStorage(t.Context(), pool)
+		require.NoError(t, err)
 		require.Zero(t, pool.Stat().AcquiredConns())
-		return NewPostgresStorage(pool)
+		return store
 	}
 
 	const updates = 64

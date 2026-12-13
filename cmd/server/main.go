@@ -20,7 +20,6 @@ import (
 	"github.com/fgugnin23/go-metrics/internal/handler"
 	"github.com/fgugnin23/go-metrics/internal/repository"
 	"github.com/fgugnin23/go-metrics/internal/service"
-	"github.com/fgugnin23/go-metrics/migrations"
 )
 
 func main() {
@@ -55,9 +54,6 @@ func run(ctx context.Context, cfg config.Config, logger zerolog.Logger) error {
 			return errors.New("invalid PostgreSQL connection settings (DATABASE_DSN or -d)")
 		}
 		defer pool.Close()
-		if err := migrations.Up(ctx, pool); err != nil {
-			return fmt.Errorf("apply PostgreSQL migrations: %w", err)
-		}
 	}
 
 	server, err := newServer(ctx, cfg, logger, pool)
@@ -85,7 +81,10 @@ func newServer(ctx context.Context, cfg config.Config, logger zerolog.Logger, po
 	var pingDatabase func(context.Context) error
 	switch {
 	case pool != nil:
-		storage := repository.NewPostgresStorage(pool)
+		storage, err := repository.NewPostgresStorage(ctx, pool)
+		if err != nil {
+			return nil, err
+		}
 		metricsService = service.NewMetricsService(storage)
 		pingDatabase = storage.Ping
 	case cfg.FileStoragePath != "":

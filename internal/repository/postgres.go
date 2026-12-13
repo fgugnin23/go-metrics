@@ -12,14 +12,18 @@ import (
 
 	models "github.com/fgugnin23/go-metrics/internal/model"
 	"github.com/fgugnin23/go-metrics/internal/retry"
+	"github.com/fgugnin23/go-metrics/migrations"
 )
 
 type PostgresStorage struct {
 	pool *pgxpool.Pool
 }
 
-func NewPostgresStorage(pool *pgxpool.Pool) *PostgresStorage {
-	return &PostgresStorage{pool: pool}
+func NewPostgresStorage(ctx context.Context, pool *pgxpool.Pool) (*PostgresStorage, error) {
+	if err := migrations.Up(ctx, pool); err != nil {
+		return nil, fmt.Errorf("apply PostgreSQL migrations: %w", err)
+	}
+	return &PostgresStorage{pool: pool}, nil
 }
 
 func (storage *PostgresStorage) Ping(ctx context.Context) error {
