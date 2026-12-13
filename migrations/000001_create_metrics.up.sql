@@ -1,6 +1,6 @@
 CREATE TABLE metrics (
-    type TEXT NOT NULL,
-    id TEXT NOT NULL,
+    type VARCHAR(7) NOT NULL,
+    id VARCHAR(255) NOT NULL,
     value DOUBLE PRECISION,
     delta BIGINT,
     PRIMARY KEY (type, id),
