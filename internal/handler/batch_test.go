@@ -53,12 +53,9 @@ func TestBatchUpdatesShareStorageAndSaveOnce(t *testing.T) {
 	assert.Equal(t, 2, file.saves)
 }
 
-func TestBatchUpdatesRejectInvalidInputBeforeWriting(t *testing.T) {
-	storage := repository.NewMemStorage()
-	want := testCounter("known", 3)
-	_, err := storage.Update(t.Context(), want)
-	require.NoError(t, err)
-	router := NewRouter(service.NewMetricsService(storage), zerolog.Nop())
+func TestBatchUpdatesRejectInvalidInputBeforeCallingService(t *testing.T) {
+	metrics := &mockService{}
+	router := NewRouter(metrics, zerolog.Nop())
 	for _, body := range []string{
 		"", "null", "{}", "[", "[] []", "[] trailing",
 		`[{"id":"known","type":"counter","delta":2},null]`,
@@ -68,7 +65,7 @@ func TestBatchUpdatesRejectInvalidInputBeforeWriting(t *testing.T) {
 	} {
 		response := postJSONRequest(router, "/updates/", body)
 		assert.Equal(t, http.StatusBadRequest, response.Code, "body %q", body)
-		assertStoredMetrics(t, storage, want)
+		assert.Empty(t, metrics.updateCalls, "body %q", body)
 	}
 }
 

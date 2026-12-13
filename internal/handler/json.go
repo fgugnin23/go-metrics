@@ -33,11 +33,13 @@ func (handler MetricsHandler) UpdateBatchJSON(w http.ResponseWriter, r *http.Req
 		w.WriteHeader(http.StatusBadRequest)
 		return
 	}
-	if err := handler.service.UpdateMetrics(r.Context(), metrics); err != nil {
-		if errors.Is(err, models.ErrInvalidMetricName) {
+	for _, metric := range metrics {
+		if err := metric.ValidateUpdate(); err != nil {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
+	}
+	if err := handler.service.UpdateMetrics(r.Context(), metrics); err != nil {
 		handler.writeServiceError(w, err)
 		return
 	}
