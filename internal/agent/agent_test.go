@@ -92,9 +92,9 @@ func TestAgentState_Report_SendsAllMetrics(t *testing.T) {
 	state.poll()
 
 	cfg := SenderConfig{ServerBaseURL: server.URL}
-	errs := state.report(*server.Client(), cfg)
+	err := state.report(*server.Client(), cfg)
 
-	require.Empty(t, errs)
+	require.NoError(t, err)
 
 	requests := rec.snapshot()
 	require.Len(t, requests, 1)
@@ -126,7 +126,7 @@ func TestAgentState_Report_ResetsPollCountDelta(t *testing.T) {
 	state.poll()
 	state.poll()
 
-	require.Empty(t, state.report(*server.Client(), SenderConfig{ServerBaseURL: server.URL}))
+	require.NoError(t, state.report(*server.Client(), SenderConfig{ServerBaseURL: server.URL}))
 
 	assert.Zero(t, state.pollCount.value, "после успешной отправки приращение сбрасывается")
 	assert.Equal(t, int64(2), state.totalPolls, "общее число опросов не сбрасывается")
@@ -142,7 +142,7 @@ func TestAgentState_Report_KeepsPollCountDeltaOnError(t *testing.T) {
 	state := newAgentState()
 	state.poll()
 
-	require.NotEmpty(t, state.report(*failing.Client(), SenderConfig{ServerBaseURL: failing.URL}))
+	require.Error(t, state.report(*failing.Client(), SenderConfig{ServerBaseURL: failing.URL}))
 	assert.Equal(t, int64(1), state.pollCount.value, "недоставленное приращение сохраняется")
 
 	rec := &recorder{}
@@ -150,7 +150,7 @@ func TestAgentState_Report_KeepsPollCountDeltaOnError(t *testing.T) {
 	defer server.Close()
 
 	state.poll()
-	require.Empty(t, state.report(*server.Client(), SenderConfig{ServerBaseURL: server.URL}))
+	require.NoError(t, state.report(*server.Client(), SenderConfig{ServerBaseURL: server.URL}))
 
 	assert.Equal(t, []int64{2}, pollCountValues(rec), "приращение уходит целиком следующей отправкой")
 }
@@ -168,7 +168,7 @@ func TestAgentState_PollCountSumMatchesTotalPolls(t *testing.T) {
 		state.poll()
 
 		if shouldReport(state.totalPolls, collectorCfg.PollInterval, senderCfg.ReportInterval) {
-			require.Empty(t, state.report(*server.Client(), senderCfg))
+			require.NoError(t, state.report(*server.Client(), senderCfg))
 		}
 	}
 
@@ -181,70 +181,22 @@ func TestAgentState_PollCountSumMatchesTotalPolls(t *testing.T) {
 	assert.Equal(t, int64(20), sum, "сумма приращений на сервере равна числу опросов")
 }
 
-func TestAgentState_Report_FallsBackToSingleUpdates(t *testing.T) {
-	for _, test := range []struct {
-		name          string
-		batchStatus   int
-		failedMetric  string
-		wantPollCount int64
-	}{
-		{"old server", http.StatusNotFound, "", 0},
-		{"gauge fails", http.StatusNotFound, "Alloc", 0},
-		{"counter fails", http.StatusMethodNotAllowed, "PollCount", 2},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			rec := &recorder{status: func(req recordedRequest) int {
-				if req.path == "/updates/" {
-					return test.batchStatus
-				}
-				if req.metrics[0].ID == test.failedMetric {
-					return http.StatusInternalServerError
-				}
-				return http.StatusOK
-			}}
-			server := httptest.NewServer(rec)
-			defer server.Close()
-			state := agentState{
-				gauges:      []GaugeMetric{{name: "Alloc", value: 1.5}},
-				pollCount:   CounterMetric{name: "PollCount", value: 2},
-				randomValue: GaugeMetric{name: "RandomValue", value: -0.5},
-			}
-			want := state.metrics()
-			errs := state.report(*server.Client(), SenderConfig{ServerBaseURL: server.URL})
-			if test.failedMetric == "" {
-				require.Empty(t, errs)
-			} else {
-				require.Len(t, errs, 1)
-			}
-			assert.Equal(t, test.wantPollCount, state.pollCount.value)
-			requests := rec.snapshot()
-			require.Len(t, requests, 1+len(want))
-			assert.Equal(t, "/updates/", requests[0].path)
-			assert.Equal(t, want, requests[0].metrics)
-			for i, request := range requests[1:] {
-				assert.Equal(t, "/update", request.path)
-				assert.Equal(t, "gzip", request.contentEncoding)
-				assert.Equal(t, []models.Metrics{want[i]}, request.metrics)
-			}
-		})
-	}
-}
-
 func TestAgentState_Report_StopsAfterBatchFailure(t *testing.T) {
-	for _, status := range []int{http.StatusBadRequest, http.StatusInternalServerError, 0} {
-		rec := &recorder{status: func(recordedRequest) int {
+	for _, status := range []int{http.StatusBadRequest, http.StatusNotFound, http.StatusMethodNotAllowed, http.StatusInternalServerError, 0} {
+		var paths []string
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			paths = append(paths, r.URL.Path)
 			if status == 0 {
 				panic(http.ErrAbortHandler) // Close the connection before acknowledging the request.
 			}
-			return status
-		}}
-		server := httptest.NewServer(rec)
+			w.WriteHeader(status)
+		}))
 		state := newAgentState()
 		state.poll()
-		errs := state.report(*server.Client(), SenderConfig{ServerBaseURL: server.URL})
+		err := state.report(*server.Client(), SenderConfig{ServerBaseURL: server.URL})
 		server.Close()
-		require.Len(t, errs, 1)
-		require.Len(t, rec.snapshot(), 1)
+		require.Error(t, err)
+		assert.Equal(t, []string{"/updates/"}, paths)
 		assert.Equal(t, int64(1), state.pollCount.value)
 	}
 }
@@ -255,7 +207,7 @@ func TestAgentState_Report_SkipsEmptyBatch(t *testing.T) {
 	}))
 	defer server.Close()
 	var state agentState
-	require.Empty(t, state.report(*server.Client(), SenderConfig{ServerBaseURL: server.URL}))
+	require.NoError(t, state.report(*server.Client(), SenderConfig{ServerBaseURL: server.URL}))
 }
 
 func TestAgentState_Report_KeepsDeltaOnRedirect(t *testing.T) {
@@ -269,7 +221,7 @@ func TestAgentState_Report_KeepsDeltaOnRedirect(t *testing.T) {
 	defer server.Close()
 	state := newAgentState()
 	state.poll()
-	require.Len(t, state.report(*server.Client(), SenderConfig{ServerBaseURL: server.URL}), 1)
+	require.Error(t, state.report(*server.Client(), SenderConfig{ServerBaseURL: server.URL}))
 	assert.Equal(t, int64(1), state.pollCount.value)
 }
 
@@ -307,7 +259,6 @@ func findGauge(gauges []GaugeMetric, name string) (float64, bool) {
 }
 
 type recorder struct {
-	status   func(recordedRequest) int
 	mu       sync.Mutex
 	requests []recordedRequest
 }
@@ -329,19 +280,7 @@ func (r *recorder) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	defer reader.Close()
 
 	var metrics []models.Metrics
-	decoder := json.NewDecoder(reader)
-	switch req.URL.Path {
-	case "/updates/":
-		err = decoder.Decode(&metrics)
-	case "/update":
-		var metric models.Metrics
-		err = decoder.Decode(&metric)
-		metrics = []models.Metrics{metric}
-	default:
-		w.WriteHeader(http.StatusNotFound)
-		return
-	}
-	if err != nil {
+	if err := json.NewDecoder(reader).Decode(&metrics); err != nil {
 		w.WriteHeader(http.StatusBadRequest)
 		return
 	}
@@ -356,9 +295,6 @@ func (r *recorder) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	r.mu.Lock()
 	r.requests = append(r.requests, request)
 	r.mu.Unlock()
-	if r.status != nil {
-		w.WriteHeader(r.status(request))
-	}
 }
 
 func (r *recorder) snapshot() []recordedRequest {

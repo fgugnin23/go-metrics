@@ -50,28 +50,16 @@ func (s *agentState) metrics() []models.Metrics {
 	return metrics
 }
 
-func (s *agentState) report(client http.Client, cfg SenderConfig) []error {
+func (s *agentState) report(client http.Client, cfg SenderConfig) error {
 	metrics := s.metrics()
-	status, err := sendBatch(client, cfg.ServerBaseURL, metrics)
-	if err == nil {
-		if status != 0 {
-			s.pollCount.value = 0
-		}
+	if len(metrics) == 0 {
 		return nil
 	}
-	if status != http.StatusNotFound && status != http.StatusMethodNotAllowed {
-		return []error{err}
+	if err := sendBatch(client, cfg.ServerBaseURL, metrics); err != nil {
+		return err
 	}
-
-	var errs []error
-	for _, metric := range metrics {
-		if err := sendMetric(client, cfg.ServerBaseURL, metric); err != nil {
-			errs = append(errs, err)
-		} else if metric.MType == models.Counter && metric.ID == s.pollCount.name {
-			s.pollCount.value = 0
-		}
-	}
-	return errs
+	s.pollCount.value = 0
+	return nil
 }
 
 func shouldReport(pollCount int64, pollInterval, reportInterval time.Duration) bool {
@@ -95,10 +83,8 @@ func RunWithConfig(collectorCfg CollectorConfig, senderCfg SenderConfig) {
 		state.poll()
 
 		if shouldReport(state.totalPolls, collectorCfg.PollInterval, senderCfg.ReportInterval) {
-			if errs := state.report(client, senderCfg); len(errs) != 0 {
-				for _, err := range errs {
-					log.Println("Ошибка при отправке метрик: ", err.Error())
-				}
+			if err := state.report(client, senderCfg); err != nil {
+				log.Println("Ошибка при отправке метрик: ", err)
 			} else {
 				log.Println("Метрики отправлены на сервер, опрос произошел: ", state.totalPolls, " раз")
 			}
