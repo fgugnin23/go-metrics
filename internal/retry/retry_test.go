@@ -105,7 +105,7 @@ func TestCancelDuringRetryDelay(t *testing.T) {
 	assert.ErrorIs(t, err, context.Canceled)
 }
 
-func TestConnectionErrorClassification(t *testing.T) {
+func TestTransientErrorClassification(t *testing.T) {
 	for _, tt := range []struct {
 		name     string
 		cause    error
@@ -124,13 +124,16 @@ func TestConnectionErrorClassification(t *testing.T) {
 		{"context deadline", context.DeadlineExceeded, false, false},
 		{"connection failure", &pgconn.PgError{Code: pgerrcode.ConnectionFailure}, false, true},
 		{"protocol violation", &pgconn.PgError{Code: pgerrcode.ProtocolViolation}, false, true},
+		{"serialization failure", &pgconn.PgError{Code: pgerrcode.SerializationFailure}, false, true},
+		{"deadlock detected", &pgconn.PgError{Code: pgerrcode.DeadlockDetected}, false, true},
+		{"statement completion unknown", &pgconn.PgError{Code: pgerrcode.StatementCompletionUnknown}, false, false},
 		{"unique violation", &pgconn.PgError{Code: pgerrcode.UniqueViolation}, false, false},
 		{"authentication failure", &pgconn.PgError{Code: pgerrcode.InvalidPassword}, false, false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			err := fmt.Errorf("wrapped: %w", tt.cause)
 			assert.Equal(t, tt.dial, IsTransientDialError(err))
-			assert.Equal(t, tt.postgres, IsPostgresConnectionError(err))
+			assert.Equal(t, tt.postgres, IsTransientPostgresError(err))
 		})
 	}
 }

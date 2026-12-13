@@ -138,6 +138,12 @@ func testPostgresTransactionRetries(t *testing.T, store *PostgresStorage) {
 		CREATE TRIGGER unique_failure BEFORE INSERT ON metrics
 			FOR EACH ROW WHEN (NEW.id = 'retry-conflict')
 			EXECUTE FUNCTION fail_first_write('23505');
+		CREATE TRIGGER deadlock_failure BEFORE INSERT ON metrics
+			FOR EACH ROW WHEN (NEW.id = 'deadlock-z')
+			EXECUTE FUNCTION fail_first_write('deadlock_detected');
+		CREATE CONSTRAINT TRIGGER serialization_failure AFTER INSERT ON metrics DEFERRABLE INITIALLY DEFERRED
+			FOR EACH ROW WHEN (NEW.id = 'serialization-z')
+			EXECUTE FUNCTION fail_first_write('serialization_failure');
 		CREATE CONSTRAINT TRIGGER lost_commit AFTER INSERT ON metrics DEFERRABLE INITIALLY DEFERRED
 			FOR EACH ROW WHEN (NEW.id IN ('commit-single', 'commit-z'))
 			EXECUTE FUNCTION fail_first_write('08007');`)
@@ -151,6 +157,8 @@ func testPostgresTransactionRetries(t *testing.T, store *PostgresStorage) {
 	}{
 		{"retry single", []models.Metrics{counter("retry-single", 3)}, "", 2},
 		{"retry whole batch", []models.Metrics{counter("retry-a", 2), counter("retry-z", 5)}, "", 2},
+		{"deadlock during batch", []models.Metrics{counter("deadlock-a", 2), counter("deadlock-z", 5)}, "", 2},
+		{"serialization failure at commit", []models.Metrics{counter("serialization-a", 2), counter("serialization-z", 5)}, "", 2},
 		{"unique violation", []models.Metrics{counter("retry-conflict", 1)}, "23505", 1},
 		{"unknown single commit", []models.Metrics{counter("commit-single", 1)}, "08007", 1},
 		{"unknown batch commit", []models.Metrics{counter("commit-a", 3), counter("commit-z", 4)}, "08007", 1},

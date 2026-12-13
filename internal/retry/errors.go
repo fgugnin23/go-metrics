@@ -33,10 +33,20 @@ func IsTransientDialError(err error) bool {
 	return op.Timeout()
 }
 
+func IsTransientPostgresError(err error) bool {
+	return IsPostgresTransactionConflict(err) || IsPostgresConnectionError(err)
+}
+
 func IsPostgresConnectionError(err error) bool {
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) {
 		return pgerrcode.IsConnectionException(pgErr.Code)
 	}
 	return IsTransientDialError(err)
+}
+
+func IsPostgresTransactionConflict(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) &&
+		(pgErr.Code == pgerrcode.SerializationFailure || pgErr.Code == pgerrcode.DeadlockDetected)
 }

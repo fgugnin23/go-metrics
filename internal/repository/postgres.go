@@ -80,9 +80,13 @@ func (storage *PostgresStorage) UpdateBatch(ctx context.Context, metrics []model
 func (storage *PostgresStorage) write(ctx context.Context, apply func(pgx.Tx) error) error {
 	commitStarted := false
 	retryable := func(err error) bool {
-		return !commitStarted && retry.IsPostgresConnectionError(err)
+		if commitStarted {
+			return retry.IsPostgresTransactionConflict(err)
+		}
+		return retry.IsTransientPostgresError(err)
 	}
 	return retry.Do(ctx, retryable, func() error {
+		commitStarted = false
 		tx, err := storage.pool.Begin(ctx)
 		if err != nil {
 			return fmt.Errorf("begin transaction: %w", err)
@@ -103,7 +107,7 @@ func (storage *PostgresStorage) write(ctx context.Context, apply func(pgx.Tx) er
 func (storage *PostgresStorage) Get(ctx context.Context, metricType, name string) (models.Metrics, error) {
 	const query = `SELECT value, delta FROM metrics WHERE type = $1 AND id = $2`
 	metric := models.Metrics{MType: metricType, ID: name}
-	err := retry.Do(ctx, retry.IsPostgresConnectionError, func() error {
+	err := retry.Do(ctx, retry.IsTransientPostgresError, func() error {
 		return storage.pool.QueryRow(ctx, query, metricType, name).Scan(&metric.Value, &metric.Delta)
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -117,7 +121,7 @@ func (storage *PostgresStorage) Get(ctx context.Context, metricType, name string
 
 func (storage *PostgresStorage) List(ctx context.Context) ([]models.Metrics, error) {
 	var metrics []models.Metrics
-	err := retry.Do(ctx, retry.IsPostgresConnectionError, func() error {
+	err := retry.Do(ctx, retry.IsTransientPostgresError, func() error {
 		rows, err := storage.pool.Query(ctx, `SELECT type, id, value, delta FROM metrics`)
 		if err != nil {
 			return err
