@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgerrcode"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -121,10 +122,10 @@ func TestConnectionErrorClassification(t *testing.T) {
 		{"connection reset during read", &net.OpError{Op: "read", Err: syscall.ECONNRESET}, false, false},
 		{"lost reply", io.EOF, false, false},
 		{"context deadline", context.DeadlineExceeded, false, false},
-		{"connection failure", &pgconn.PgError{Code: "08006"}, false, true},
-		{"protocol violation", &pgconn.PgError{Code: "08P01"}, false, true},
-		{"unique violation", &pgconn.PgError{Code: "23505"}, false, false},
-		{"authentication failure", &pgconn.PgError{Code: "28P01"}, false, false},
+		{"connection failure", &pgconn.PgError{Code: pgerrcode.ConnectionFailure}, false, true},
+		{"protocol violation", &pgconn.PgError{Code: pgerrcode.ProtocolViolation}, false, true},
+		{"unique violation", &pgconn.PgError{Code: pgerrcode.UniqueViolation}, false, false},
+		{"authentication failure", &pgconn.PgError{Code: pgerrcode.InvalidPassword}, false, false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			err := fmt.Errorf("wrapped: %w", tt.cause)

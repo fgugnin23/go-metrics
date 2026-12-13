@@ -3,8 +3,10 @@ package retry
 import (
 	"errors"
 	"net"
-	"strings"
 	"syscall"
+
+	"github.com/jackc/pgerrcode"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 func IsTransientDialError(err error) bool {
@@ -32,9 +34,9 @@ func IsTransientDialError(err error) bool {
 }
 
 func IsPostgresConnectionError(err error) bool {
-	var pgErr interface{ SQLState() string }
+	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) {
-		return strings.HasPrefix(pgErr.SQLState(), "08")
+		return pgerrcode.IsConnectionException(pgErr.Code)
 	}
 	return IsTransientDialError(err)
 }
