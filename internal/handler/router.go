@@ -34,7 +34,7 @@ func NewRouterWithDatabase(service MetricsService, logger zerolog.Logger, pingDa
 func databasePingHandler(pingDatabase func(context.Context) error) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if pingDatabase == nil {
-			w.WriteHeader(http.StatusInternalServerError)
+			w.WriteHeader(http.StatusOK)
 			return
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)

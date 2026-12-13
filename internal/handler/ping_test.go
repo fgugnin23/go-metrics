@@ -39,7 +39,7 @@ func TestPingChecksEveryRequest(t *testing.T) {
 func TestPingWithoutDatabase(t *testing.T) {
 	router := NewRouter(&mockService{}, zerolog.Nop())
 	response := do(t, router, http.MethodGet, "/ping")
-	assert.Equal(t, http.StatusInternalServerError, response.Code)
+	assert.Equal(t, http.StatusOK, response.Code)
 	assert.Empty(t, response.Body.String())
 }
 
