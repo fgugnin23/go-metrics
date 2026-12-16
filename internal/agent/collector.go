@@ -2,7 +2,7 @@ package agent
 
 import (
 	"encoding/json"
-	"errors"
+	"fmt"
 	"runtime"
 )
 
@@ -10,17 +10,14 @@ import (
 func collectRuntimeMetrics(metrics []GaugeMetric) error {
 	runtimeMemStats := &runtime.MemStats{}
 	runtime.ReadMemStats(runtimeMemStats)
-	rawMetrics, marshalErr := json.Marshal(*runtimeMemStats)
-
-	if marshalErr != nil {
-		return errors.New("error when making json from runtime metrics")
+	rawMetrics, err := json.Marshal(*runtimeMemStats)
+	if err != nil {
+		return fmt.Errorf("encode runtime metrics: %w", err)
 	}
 
 	metricsMap := make(map[string]any)
-	unmarshalErr := json.Unmarshal(rawMetrics, &metricsMap)
-
-	if unmarshalErr != nil {
-		return errors.New("error when unmarshalling metrics into a map")
+	if err := json.Unmarshal(rawMetrics, &metricsMap); err != nil {
+		return fmt.Errorf("decode runtime metrics: %w", err)
 	}
 
 	for i := range metrics {

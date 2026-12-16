@@ -10,6 +10,7 @@ import (
 
 const (
 	EnvAddress         = "ADDRESS"
+	EnvDatabaseDSN     = "DATABASE_DSN"
 	EnvStoreInterval   = "STORE_INTERVAL"
 	EnvFileStoragePath = "FILE_STORAGE_PATH"
 	EnvRestore         = "RESTORE"
@@ -17,6 +18,7 @@ const (
 
 type Config struct {
 	RunAddr         string
+	DatabaseDSN     string
 	StoreInterval   time.Duration
 	FileStoragePath string
 	Restore         bool
@@ -27,14 +29,18 @@ func Parse(args []string, lookupEnv func(string) (string, bool)) (Config, error)
 	var seconds int64
 	flags := flag.NewFlagSet("server", flag.ContinueOnError)
 	flags.StringVar(&cfg.RunAddr, "a", "localhost:8080", "address and port to run server")
+	flags.StringVar(&cfg.DatabaseDSN, "d", "", "PostgreSQL connection string (takes precedence over file storage)")
 	flags.Int64Var(&seconds, "i", 300, "storage interval in seconds (0 saves after every update)")
-	flags.StringVar(&cfg.FileStoragePath, "f", "metrics.json", "metrics storage file")
+	flags.StringVar(&cfg.FileStoragePath, "f", "", "metrics snapshot file when PostgreSQL is unset (leave empty for memory)")
 	flags.BoolVar(&cfg.Restore, "r", true, "restore metrics from file at startup")
 	if err := flags.Parse(args); err != nil {
 		return Config{}, err
 	}
 	if raw, ok := lookupEnv(EnvAddress); ok && raw != "" {
 		cfg.RunAddr = raw
+	}
+	if raw, ok := lookupEnv(EnvDatabaseDSN); ok && raw != "" {
+		cfg.DatabaseDSN = raw
 	}
 	if raw, ok := lookupEnv(EnvStoreInterval); ok {
 		value, err := strconv.ParseInt(raw, 10, 64)
@@ -43,7 +49,7 @@ func Parse(args []string, lookupEnv func(string) (string, bool)) (Config, error)
 		}
 		seconds = value
 	}
-	if raw, ok := lookupEnv(EnvFileStoragePath); ok {
+	if raw, ok := lookupEnv(EnvFileStoragePath); ok && raw != "" {
 		cfg.FileStoragePath = raw
 	}
 	if raw, ok := lookupEnv(EnvRestore); ok {
@@ -55,9 +61,6 @@ func Parse(args []string, lookupEnv func(string) (string, bool)) (Config, error)
 	}
 	if seconds < 0 || seconds > math.MaxInt64/int64(time.Second) {
 		return Config{}, fmt.Errorf("store interval is outside the supported duration range")
-	}
-	if cfg.FileStoragePath == "" {
-		return Config{}, fmt.Errorf("file storage path must not be empty")
 	}
 	cfg.StoreInterval = time.Duration(seconds) * time.Second
 	return cfg, nil

@@ -150,7 +150,8 @@ func TestRequestLogger_CountsActuallyWrittenBytes(t *testing.T) {
 
 func TestNewRouter_LogsAllRoutes(t *testing.T) {
 	storage := repository.NewMemStorage()
-	storage.SetGaugeValue("Alloc", 1.5)
+	_, err := storage.Update(t.Context(), testGauge("Alloc", 1.5))
+	require.NoError(t, err)
 	metrics := service.NewMetricsService(storage)
 	tests := []struct {
 		method string

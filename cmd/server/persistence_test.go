@@ -33,7 +33,7 @@ func TestStartupRestore(t *testing.T) {
 			if tt.data != "" {
 				require.NoError(t, os.WriteFile(path, []byte(tt.data), 0600))
 			}
-			server, err := newServer(config.Config{RunAddr: "localhost:8080", FileStoragePath: path, Restore: tt.restore}, zerolog.Nop())
+			server, err := newServer(t.Context(), config.Config{RunAddr: "localhost:8080", FileStoragePath: path, Restore: tt.restore}, zerolog.Nop(), nil)
 			if tt.invalid {
 				require.Error(t, err)
 				assert.Nil(t, server)
@@ -64,7 +64,7 @@ func TestStartupRestore(t *testing.T) {
 		})
 	}
 	t.Run("unreadable file prevents startup", func(t *testing.T) {
-		server, err := newServer(config.Config{FileStoragePath: t.TempDir(), Restore: true}, zerolog.Nop())
+		server, err := newServer(t.Context(), config.Config{FileStoragePath: t.TempDir(), Restore: true}, zerolog.Nop(), nil)
 		require.Error(t, err)
 		assert.Nil(t, server)
 	})
@@ -72,7 +72,7 @@ func TestStartupRestore(t *testing.T) {
 
 func TestServerSavesAfterUpdate(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "metrics.json")
-	server, err := newServer(config.Config{FileStoragePath: path, Restore: true}, zerolog.Nop())
+	server, err := newServer(t.Context(), config.Config{FileStoragePath: path, Restore: true}, zerolog.Nop(), nil)
 	require.NoError(t, err)
 	response := httptest.NewRecorder()
 	server.Handler.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/update/counter/count/42", nil))
@@ -98,7 +98,7 @@ func TestPeriodicPersistence(t *testing.T) {
 	logFile, err := os.Create(logPath)
 	require.NoError(t, err)
 	defer logFile.Close()
-	_, err = newServer(config.Config{FileStoragePath: path, StoreInterval: 20 * time.Millisecond}, zerolog.New(logFile))
+	_, err = newServer(t.Context(), config.Config{FileStoragePath: path, StoreInterval: 20 * time.Millisecond}, zerolog.New(logFile), nil)
 	require.NoError(t, err)
 	waitFor := func(check func() bool) {
 		t.Helper()
@@ -126,4 +126,25 @@ func TestPeriodicPersistence(t *testing.T) {
 		data, err := os.ReadFile(path)
 		return err == nil && string(data) == "[]"
 	})
+}
+
+func TestMemoryModeIgnoresOldSnapshot(t *testing.T) {
+	t.Chdir(t.TempDir())
+	const snapshot = `[{"type":"counter","id":"count","delta":41}]`
+	require.NoError(t, os.WriteFile("metrics.json", []byte(snapshot), 0600))
+	cfg, err := config.Parse([]string{"-i", "0"}, func(string) (string, bool) { return "", false })
+	require.NoError(t, err)
+
+	server, err := newServer(t.Context(), cfg, zerolog.Nop(), nil)
+	require.NoError(t, err)
+	response := httptest.NewRecorder()
+	server.Handler.ServeHTTP(response, httptest.NewRequest(http.MethodPost, "/update/counter/count/1", nil))
+	require.Equal(t, http.StatusOK, response.Code)
+	response = httptest.NewRecorder()
+	server.Handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/value/counter/count", nil))
+	require.Equal(t, http.StatusOK, response.Code)
+	assert.Equal(t, "1", response.Body.String())
+	data, err := os.ReadFile("metrics.json")
+	require.NoError(t, err)
+	assert.Equal(t, snapshot, string(data))
 }

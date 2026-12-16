@@ -1,13 +1,16 @@
 package agent
 
 import (
+	"bytes"
 	"compress/gzip"
 	"encoding/json"
 	"io"
 	"math"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/rs/zerolog"
@@ -20,7 +23,56 @@ import (
 	"github.com/fgugnin23/go-metrics/internal/service"
 )
 
-func TestSendMetric_GzipJSON(t *testing.T) {
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+type trackedResponseBody struct {
+	io.Reader
+	closed bool
+}
+
+func (b *trackedResponseBody) Close() error {
+	b.closed = true
+	return nil
+}
+
+func TestReportRetriesDialFailure(t *testing.T) {
+	t.Parallel()
+	rec := &recorder{}
+	server := httptest.NewServer(rec)
+	defer server.Close()
+
+	client := *server.Client()
+	base := client.Transport
+	failedBody := &trackedResponseBody{Reader: http.NoBody}
+	var attempts [][]byte
+	client.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		assert.Equal(t, "/updates/", req.URL.Path)
+		body, err := io.ReadAll(req.Body)
+		_ = req.Body.Close()
+		if err != nil {
+			return nil, err
+		}
+		attempts = append(attempts, body)
+		if len(attempts) == 1 {
+			return &http.Response{Body: failedBody}, &net.OpError{Op: "dial", Err: syscall.ECONNREFUSED}
+		}
+		assert.True(t, failedBody.closed, "close the failed response body before retrying")
+		req.Body = io.NopCloser(bytes.NewReader(body))
+		return base.RoundTrip(req)
+	})
+
+	state := agentState{pollCount: CounterMetric{name: "PollCount", value: 7}}
+	require.NoError(t, state.report(client, SenderConfig{ServerBaseURL: server.URL}))
+	require.Len(t, attempts, 2)
+	assert.NotEmpty(t, attempts[0])
+	assert.Equal(t, attempts[0], attempts[1])
+	assert.Equal(t, []int64{7}, pollCountValues(rec))
+	assert.Zero(t, state.pollCount.value)
+}
+
+func TestSendBatch_GzipJSON(t *testing.T) {
 	zeroGauge, negativeGauge := 0.0, -0.125
 	zeroCounter, largeCounter := int64(0), int64(math.MaxInt64)
 	tests := []struct {
@@ -39,7 +91,7 @@ func TestSendMetric_GzipJSON(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				assert.Equal(t, http.MethodPost, r.Method)
-				assert.Equal(t, "/update", r.URL.Path)
+				assert.Equal(t, "/updates/", r.URL.Path)
 				assert.Empty(t, r.URL.RawQuery)
 				assert.Equal(t, "application/json", r.Header.Get("Content-Type"))
 				assert.Equal(t, "gzip", r.Header.Get("Content-Encoding"))
@@ -55,10 +107,10 @@ func TestSendMetric_GzipJSON(t *testing.T) {
 					w.WriteHeader(http.StatusBadRequest)
 					return
 				}
-				assert.JSONEq(t, test.want, string(body))
-				var metric models.Metrics
-				assert.NoError(t, json.Unmarshal(body, &metric))
-				assert.Equal(t, test.metric, metric)
+				assert.JSONEq(t, "["+test.want+"]", string(body))
+				var metrics []models.Metrics
+				assert.NoError(t, json.Unmarshal(body, &metrics))
+				assert.Equal(t, []models.Metrics{test.metric}, metrics)
 				w.Header().Set("Content-Type", "application/json")
 				w.Header().Set("Content-Encoding", "gzip")
 				writer := gzip.NewWriter(w)
@@ -68,27 +120,26 @@ func TestSendMetric_GzipJSON(t *testing.T) {
 			}))
 			defer server.Close()
 
-			require.NoError(t, sendMetric(*server.Client(), server.URL, test.metric))
-			require.NoError(t, sendMetric(*server.Client(), server.URL+"/", test.metric))
+			require.NoError(t, sendBatch(*server.Client(), server.URL, []models.Metrics{test.metric}))
+			require.NoError(t, sendBatch(*server.Client(), server.URL+"/", []models.Metrics{test.metric}))
 		})
 	}
 }
 
-func TestSendMetric_RejectsUnencodableValue(t *testing.T) {
+func TestSendBatch_RejectsUnencodableValue(t *testing.T) {
 	value := math.NaN()
 	metric := models.Metrics{ID: "Invalid", MType: models.Gauge, Value: &value}
-	err := sendMetric(http.Client{}, "http://localhost:8080", metric)
-	require.ErrorContains(t, err, "encode metric Invalid")
+	err := sendBatch(http.Client{}, "http://localhost:8080", []models.Metrics{metric})
+	require.ErrorContains(t, err, "encode metrics batch")
 }
 
 func TestAgentState_Report_GzipJSONRoundTrip(t *testing.T) {
 	router := handler.NewRouter(service.NewMetricsService(repository.NewMemStorage()), zerolog.Nop())
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/update" {
+		if r.URL.Path == "/updates/" {
 			assert.Equal(t, "gzip", r.Header.Get("Content-Encoding"))
 		}
 		router.ServeHTTP(w, r)
-		assert.Equal(t, "gzip", w.Header().Get("Content-Encoding"))
 	}))
 	defer server.Close()
 
@@ -98,12 +149,12 @@ func TestAgentState_Report_GzipJSONRoundTrip(t *testing.T) {
 		randomValue: GaugeMetric{name: "RandomValue", value: -0.25},
 	}
 	cfg := SenderConfig{ServerBaseURL: server.URL}
-	require.Empty(t, state.report(*server.Client(), cfg))
+	require.NoError(t, state.report(*server.Client(), cfg))
 	assert.Zero(t, state.pollCount.value)
 
 	state.gauges[0].value = 2.5
 	state.pollCount.value = 3
-	require.Empty(t, state.report(*server.Client(), cfg))
+	require.NoError(t, state.report(*server.Client(), cfg))
 	assert.Zero(t, state.pollCount.value)
 
 	for _, test := range []struct {

@@ -19,9 +19,10 @@ import (
 )
 
 type mockService struct {
-	updateCalls []models.Metrics
-	updateErr   error
-	getCalls    []struct {
+	updateCalls  []models.Metrics
+	updateResult models.Metrics
+	updateErr    error
+	getCalls     []struct {
 		metricType string
 		name       string
 	}
@@ -29,14 +30,20 @@ type mockService struct {
 	getErr    error
 	metrics   []models.Metrics
 	listCalls int
+	listErr   error
 }
 
-func (s *mockService) UpdateMetric(metric models.Metrics) error {
+func (s *mockService) UpdateMetric(_ context.Context, metric models.Metrics) (models.Metrics, error) {
 	s.updateCalls = append(s.updateCalls, metric)
+	return s.updateResult, s.updateErr
+}
+
+func (s *mockService) UpdateMetrics(_ context.Context, metrics []models.Metrics) error {
+	s.updateCalls = append(s.updateCalls, metrics...)
 	return s.updateErr
 }
 
-func (s *mockService) GetMetric(metricType, name string) (models.Metrics, error) {
+func (s *mockService) GetMetric(_ context.Context, metricType, name string) (models.Metrics, error) {
 	s.getCalls = append(s.getCalls, struct {
 		metricType string
 		name       string
@@ -44,9 +51,16 @@ func (s *mockService) GetMetric(metricType, name string) (models.Metrics, error)
 	return s.getResult, s.getErr
 }
 
-func (s *mockService) ListMetrics() []models.Metrics {
+func (s *mockService) ListMetrics(context.Context) ([]models.Metrics, error) {
 	s.listCalls++
-	return s.metrics
+	return s.metrics, s.listErr
+}
+
+func assertStoredMetrics(t *testing.T, storage *repository.MemStorage, want ...models.Metrics) {
+	t.Helper()
+	got, err := storage.List(t.Context())
+	require.NoError(t, err)
+	assert.ElementsMatch(t, want, got)
 }
 
 func do(t *testing.T, router http.Handler, method, path string) *httptest.ResponseRecorder {
@@ -104,15 +118,11 @@ func TestUpdateMetricsHandle_StoresValues(t *testing.T) {
 
 	require.Equal(t, http.StatusOK, do(t, router, http.MethodPost, "/update/gauge/Alloc/1.5").Code)
 
-	gauge, ok := storage.GetGaugeValue("Alloc")
-	require.True(t, ok)
-	assert.Equal(t, 1.5, gauge)
+	assertStoredMetrics(t, storage, testGauge("Alloc", 1.5))
 
 	require.Equal(t, http.StatusOK, do(t, router, http.MethodPost, "/update/gauge/Alloc/2.5").Code)
 
-	gauge, ok = storage.GetGaugeValue("Alloc")
-	require.True(t, ok)
-	assert.Equal(t, 2.5, gauge, "gauge перезаписывается")
+	assertStoredMetrics(t, storage, testGauge("Alloc", 2.5))
 }
 
 func TestUpdateMetricsHandle_CounterAccumulates(t *testing.T) {
@@ -122,9 +132,7 @@ func TestUpdateMetricsHandle_CounterAccumulates(t *testing.T) {
 	require.Equal(t, http.StatusOK, do(t, router, http.MethodPost, "/update/counter/PollCount/2").Code)
 	require.Equal(t, http.StatusOK, do(t, router, http.MethodPost, "/update/counter/PollCount/2").Code)
 
-	counter, ok := storage.GetCounterValue("PollCount")
-	require.True(t, ok)
-	assert.Equal(t, int64(4), counter)
+	assertStoredMetrics(t, storage, testCounter("PollCount", 4))
 }
 
 func TestUpdateMetricsHandle_DoesNotCallServiceOnInvalidValue(t *testing.T) {
@@ -175,10 +183,10 @@ func TestUpdateMetricsHandle_UnknownTypeIsBadRequest(t *testing.T) {
 
 func TestGetMetricsHandle(t *testing.T) {
 	storage := repository.NewMemStorage()
-	storage.SetGaugeValue("Fractional", 1.5)
-	storage.SetGaugeValue("Integral", 100)
-	storage.SetGaugeValue("Negative", -0.25)
-	storage.SetCounterValue("PollCount", 3)
+	require.NoError(t, storage.Restore([]models.Metrics{
+		testGauge("Fractional", 1.5), testGauge("Integral", 100),
+		testGauge("Negative", -0.25), testCounter("PollCount", 3),
+	}))
 
 	router := NewRouter(service.NewMetricsService(storage), zerolog.Nop())
 
@@ -258,6 +266,13 @@ func TestMainPage_EmptyStorage(t *testing.T) {
 
 	require.Equal(t, http.StatusOK, recorder.Code)
 	assert.Contains(t, recorder.Body.String(), "<h1>Список всех метрик</h1>")
+}
+
+func TestMainPage_StorageFailure(t *testing.T) {
+	router := NewRouter(&mockService{listErr: errors.New("storage unavailable")}, zerolog.Nop())
+	recorder := do(t, router, http.MethodGet, "/")
+	assert.Equal(t, http.StatusInternalServerError, recorder.Code)
+	assert.Empty(t, recorder.Body.String())
 }
 
 func TestMainPage_WrongMethod(t *testing.T) {

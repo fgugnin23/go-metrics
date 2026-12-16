@@ -15,17 +15,23 @@ func TestMetricsService_UpdateAndGet(t *testing.T) {
 	t.Parallel()
 
 	service := NewMetricsService(repository.NewMemStorage())
-	require.NoError(t, service.UpdateMetric(gauge("metric", 1.5)))
-	require.NoError(t, service.UpdateMetric(gauge("metric", 0)))
-	require.NoError(t, service.UpdateMetric(counter("metric", 2)))
-	require.NoError(t, service.UpdateMetric(counter("metric", 3)))
-	require.NoError(t, service.UpdateMetric(counter("metric", 0)))
+	for _, tt := range []struct{ update, want models.Metrics }{
+		{gauge("metric", 1.5), gauge("metric", 1.5)},
+		{gauge("metric", 0), gauge("metric", 0)},
+		{counter("metric", 2), counter("metric", 2)},
+		{counter("metric", 3), counter("metric", 5)},
+		{counter("metric", 0), counter("metric", 5)},
+	} {
+		updated, err := service.UpdateMetric(t.Context(), tt.update)
+		require.NoError(t, err)
+		assert.Equal(t, tt.want, updated)
+	}
 
-	gaugeMetric, err := service.GetMetric(models.Gauge, "metric")
+	gaugeMetric, err := service.GetMetric(t.Context(), models.Gauge, "metric")
 	require.NoError(t, err)
 	assert.Equal(t, gauge("metric", 0), gaugeMetric, "gauge перезаписывается, ноль является допустимым значением")
 
-	counterMetric, err := service.GetMetric(models.Counter, "metric")
+	counterMetric, err := service.GetMetric(t.Context(), models.Counter, "metric")
 	require.NoError(t, err)
 	assert.Equal(t, counter("metric", 5), counterMetric, "counter накапливается независимо от gauge с тем же именем")
 }
@@ -50,13 +56,15 @@ func TestMetricsService_UpdateRejectsInvalidMetrics(t *testing.T) {
 			t.Parallel()
 
 			storage := repository.NewMemStorage()
-			storage.SetGaugeValue("metric", 10)
-			storage.SetCounterValue("metric", 20)
+			want := []models.Metrics{gauge("metric", 10), counter("metric", 20)}
+			require.NoError(t, storage.Restore(want))
 			service := NewMetricsService(storage)
 
-			assert.ErrorIs(t, service.UpdateMetric(test.metric), test.err)
-			assert.Equal(t, map[string]float64{"metric": 10}, storage.GetGaugeMetrics())
-			assert.Equal(t, map[string]int64{"metric": 20}, storage.GetCounterMetrics())
+			_, err := service.UpdateMetric(t.Context(), test.metric)
+			assert.ErrorIs(t, err, test.err)
+			got, err := storage.List(t.Context())
+			require.NoError(t, err)
+			assert.ElementsMatch(t, want, got)
 		})
 	}
 }
@@ -82,7 +90,7 @@ func TestMetricsService_GetErrors(t *testing.T) {
 			t.Parallel()
 
 			service := NewMetricsService(repository.NewMemStorage())
-			metric, err := service.GetMetric(test.metricType, test.metricName)
+			metric, err := service.GetMetric(t.Context(), test.metricType, test.metricName)
 
 			assert.ErrorIs(t, err, test.err)
 			assert.Empty(t, metric)
@@ -95,7 +103,9 @@ func TestMetricsService_ListMetrics(t *testing.T) {
 
 	storage := repository.NewMemStorage()
 	service := NewMetricsService(storage)
-	assert.Empty(t, service.ListMetrics())
+	metrics, err := service.ListMetrics(t.Context())
+	require.NoError(t, err)
+	assert.Empty(t, metrics)
 
 	want := []models.Metrics{
 		gauge("Alloc", 1.5),
@@ -104,10 +114,12 @@ func TestMetricsService_ListMetrics(t *testing.T) {
 		counter("Errors", 0),
 	}
 	for _, metric := range want {
-		require.NoError(t, service.UpdateMetric(metric))
+		_, err := service.UpdateMetric(t.Context(), metric)
+		require.NoError(t, err)
 	}
 
-	metrics := service.ListMetrics()
+	metrics, err = service.ListMetrics(t.Context())
+	require.NoError(t, err)
 	assert.ElementsMatch(t, want, metrics)
 
 	for _, metric := range metrics {
@@ -118,7 +130,9 @@ func TestMetricsService_ListMetrics(t *testing.T) {
 			*metric.Delta = -1
 		}
 	}
-	assert.ElementsMatch(t, want, service.ListMetrics(), "возвращённые значения не должны давать доступ к изменению хранилища")
+	metrics, err = service.ListMetrics(t.Context())
+	require.NoError(t, err)
+	assert.ElementsMatch(t, want, metrics, "возвращённые значения не должны давать доступ к изменению хранилища")
 }
 
 func gauge(name string, value float64) models.Metrics {
@@ -133,10 +147,11 @@ func TestPeriodicModeDefersSaving(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "metrics.json")
 	file := repository.NewFileStorage(path)
 	service := NewPersistentMetricsService(repository.NewMemStorage(), file, false)
-	require.NoError(t, service.UpdateMetric(counter("count", 42)))
-	_, err := os.Stat(path)
+	_, err := service.UpdateMetric(t.Context(), counter("count", 42))
+	require.NoError(t, err)
+	_, err = os.Stat(path)
 	require.ErrorIs(t, err, os.ErrNotExist)
-	require.NoError(t, service.Save())
+	require.NoError(t, service.Save(t.Context()))
 	saved, err := file.Load()
 	require.NoError(t, err)
 	assert.Equal(t, []models.Metrics{counter("count", 42)}, saved)

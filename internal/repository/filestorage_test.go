@@ -28,12 +28,12 @@ func TestFileStorageRoundTrip(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, want, got)
 	storage := NewMemStorage()
-	storage.SetCounterValue("shared", 10)
-	storage.SetGaugeValue("old", 10)
+	require.NoError(t, storage.Restore([]models.Metrics{counter("shared", 10), gauge("old", 10)}))
 	require.NoError(t, storage.Restore(got))
 	require.NoError(t, storage.Restore(got))
-	assert.Equal(t, map[string]float64{"shared": 1.25, "zero": 0}, storage.GetGaugeMetrics())
-	assert.Equal(t, map[string]int64{"shared": math.MaxInt64, "min": math.MinInt64, "zero": 0}, storage.GetCounterMetrics())
+	restored, err := storage.List(t.Context())
+	require.NoError(t, err)
+	assert.ElementsMatch(t, want, restored)
 	for _, empty := range [][]models.Metrics{nil, {}} {
 		require.NoError(t, file.Save(empty))
 		data, err := os.ReadFile(path)
@@ -111,10 +111,12 @@ func TestFailedSavePreservesFileAndCleansTemporaryFiles(t *testing.T) {
 
 func TestRestoreDoesNotPartiallyApplyInvalidSnapshot(t *testing.T) {
 	storage := NewMemStorage()
-	storage.SetCounterValue("existing", 42)
+	existing := []models.Metrics{counter("existing", 42)}
+	require.NoError(t, storage.Restore(existing))
 	value := 1.0
 	err := storage.Restore([]models.Metrics{{ID: "valid", MType: models.Gauge, Value: &value}, {ID: "invalid", MType: models.Counter}})
 	require.Error(t, err)
-	assert.Empty(t, storage.GetGaugeMetrics())
-	assert.Equal(t, map[string]int64{"existing": 42}, storage.GetCounterMetrics())
+	got, err := storage.List(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, existing, got)
 }

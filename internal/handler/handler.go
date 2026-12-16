@@ -2,6 +2,7 @@ package handler
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"net/http"
 	"strconv"
@@ -13,9 +14,10 @@ import (
 )
 
 type MetricsService interface {
-	UpdateMetric(metric models.Metrics) error
-	GetMetric(metricType, name string) (models.Metrics, error)
-	ListMetrics() []models.Metrics
+	UpdateMetric(ctx context.Context, metric models.Metrics) (models.Metrics, error)
+	UpdateMetrics(ctx context.Context, metrics []models.Metrics) error
+	GetMetric(ctx context.Context, metricType, name string) (models.Metrics, error)
+	ListMetrics(ctx context.Context) ([]models.Metrics, error)
 }
 
 type MetricsHandler struct {
@@ -27,10 +29,15 @@ func NewMetricsHandler(service MetricsService, logger zerolog.Logger) MetricsHan
 	return MetricsHandler{service: service, logger: logger}
 }
 
-func (handler MetricsHandler) MainPage(w http.ResponseWriter, _ *http.Request) {
-	var page bytes.Buffer
+func (handler MetricsHandler) MainPage(w http.ResponseWriter, r *http.Request) {
+	metrics, err := handler.service.ListMetrics(r.Context())
+	if err != nil {
+		handler.writeServiceError(w, err)
+		return
+	}
 
-	if err := renderMetricsPage(&page, newMetricsPageData(handler.service.ListMetrics())); err != nil {
+	var page bytes.Buffer
+	if err := renderMetricsPage(&page, newMetricsPageData(metrics)); err != nil {
 		handler.logger.Info().Err(err).Msg("error when rendering main page")
 		w.WriteHeader(http.StatusInternalServerError)
 		return
@@ -64,7 +71,7 @@ func (handler MetricsHandler) Update(w http.ResponseWriter, r *http.Request) {
 		metric.Delta = &value
 	}
 
-	if err := handler.service.UpdateMetric(metric); err != nil {
+	if _, err := handler.service.UpdateMetric(r.Context(), metric); err != nil {
 		handler.writeServiceError(w, err)
 	}
 }
@@ -73,7 +80,7 @@ func (handler MetricsHandler) Get(w http.ResponseWriter, r *http.Request) {
 	metricType := chi.URLParam(r, "metric_type")
 	metricName := chi.URLParam(r, "metric_name")
 
-	metric, err := handler.service.GetMetric(metricType, metricName)
+	metric, err := handler.service.GetMetric(r.Context(), metricType, metricName)
 	if err != nil {
 		handler.writeServiceError(w, err)
 		return
