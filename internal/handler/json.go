@@ -17,6 +17,10 @@ func (handler MetricsHandler) UpdateJSON(w http.ResponseWriter, r *http.Request)
 		w.WriteHeader(http.StatusBadRequest)
 		return
 	}
+	if err := metric.ValidateUpdate(); err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
 
 	metric, err := handler.service.UpdateMetric(r.Context(), metric)
 	if err != nil {
