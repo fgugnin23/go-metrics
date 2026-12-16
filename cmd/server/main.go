@@ -106,9 +106,13 @@ func newServer(ctx context.Context, cfg config.Config, logger zerolog.Logger, po
 	default:
 		metricsService = service.NewMetricsService(repository.NewMemStorage())
 	}
+	router := handler.NewRouterWithConfig(metricsService, logger, handler.RouterConfig{
+		PingDatabase: pingDatabase,
+		Key:          cfg.Key,
+	})
 	return &http.Server{
 		Addr:     cfg.RunAddr,
-		Handler:  handler.NewRouterWithDatabase(metricsService, logger, pingDatabase),
+		Handler:  router,
 		ErrorLog: log.New(infoLogWriter{logger: logger}, "", 0),
 	}, nil
 }

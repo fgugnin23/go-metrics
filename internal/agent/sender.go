@@ -11,15 +11,16 @@ import (
 
 	models "github.com/fgugnin23/go-metrics/internal/model"
 	"github.com/fgugnin23/go-metrics/internal/retry"
+	"github.com/fgugnin23/go-metrics/internal/signature"
 )
 
-func sendBatch(client http.Client, baseURL string, metrics []models.Metrics) error {
+func sendBatch(client http.Client, cfg SenderConfig, metrics []models.Metrics) error {
 	body, err := json.Marshal(metrics)
 	if err != nil {
 		return fmt.Errorf("encode metrics batch: %w", err)
 	}
 
-	url := strings.TrimRight(baseURL, "/") + "/updates/"
+	url := strings.TrimRight(cfg.ServerBaseURL, "/") + "/updates/"
 	var compressed bytes.Buffer
 	writer := gzip.NewWriter(&compressed)
 	if _, err := writer.Write(body); err != nil {
@@ -36,6 +37,9 @@ func sendBatch(client http.Client, baseURL string, metrics []models.Metrics) err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Content-Encoding", "gzip")
+	if cfg.Key != "" {
+		req.Header.Set(signature.Header, signature.Sign(compressed.Bytes(), cfg.Key))
+	}
 
 	transport := client.Transport
 	if transport == nil {

@@ -55,7 +55,7 @@ func (s *agentState) report(client http.Client, cfg SenderConfig) error {
 	if len(metrics) == 0 {
 		return nil
 	}
-	if err := sendBatch(client, cfg.ServerBaseURL, metrics); err != nil {
+	if err := sendBatch(client, cfg, metrics); err != nil {
 		return err
 	}
 	s.pollCount.value = 0

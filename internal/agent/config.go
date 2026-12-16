@@ -9,6 +9,7 @@ import (
 type SenderConfig struct {
 	ReportInterval time.Duration
 	ServerBaseURL  string
+	Key            string
 }
 
 type CollectorConfig struct {
@@ -32,6 +33,7 @@ func ArgsSenderConfig(cfg config.Config) SenderConfig {
 	return SenderConfig{
 		ReportInterval: time.Duration(cfg.ReportInterval) * time.Second,
 		ServerBaseURL:  cfg.ServerAddr,
+		Key:            cfg.Key,
 	}
 }
 
