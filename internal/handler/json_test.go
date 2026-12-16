@@ -117,7 +117,6 @@ func TestJSONMetrics_RejectsInvalidRequests(t *testing.T) {
 		{"numeric name", `{"id":1,"type":"gauge","value":1}`, http.StatusBadRequest},
 		{"missing type", `{"id":"Alloc","value":1}`, http.StatusBadRequest},
 		{"unknown type", `{"id":"Alloc","type":"unknown","value":1}`, http.StatusBadRequest},
-		{"missing name", `{"type":"gauge","value":1}`, http.StatusNotFound},
 	}
 
 	for _, path := range []string{"/update", "/value"} {
@@ -135,6 +134,20 @@ func TestJSONMetrics_RejectsInvalidRequests(t *testing.T) {
 					assertStoredMetrics(t, storage, want...)
 				})
 			}
+		})
+	}
+}
+
+func TestUpdateJSON_RequiresName(t *testing.T) {
+	for _, body := range []string{
+		`{"type":"gauge","value":1}`,
+		`{"id":"","type":"counter","delta":1}`,
+	} {
+		t.Run(body, func(t *testing.T) {
+			metrics := &mockService{}
+			router := NewRouter(metrics, zerolog.Nop())
+			assert.Equal(t, http.StatusBadRequest, postJSON(t, router, "/update", body).Code)
+			assert.Empty(t, metrics.updateCalls)
 		})
 	}
 }
@@ -159,7 +172,11 @@ func TestUpdateJSON_RequiresValue(t *testing.T) {
 
 func TestGetJSON_MissingMetric(t *testing.T) {
 	router := NewRouter(service.NewMetricsService(repository.NewMemStorage()), zerolog.Nop())
-	for _, body := range []string{`{"id":"Missing","type":"gauge"}`, `{"id":"Missing","type":"counter"}`} {
+	for _, body := range []string{
+		`{"id":"Missing","type":"gauge"}`,
+		`{"id":"Missing","type":"counter"}`,
+		`{"type":"gauge","value":1}`,
+	} {
 		assert.Equal(t, http.StatusNotFound, postJSON(t, router, "/value", body).Code)
 	}
 }
