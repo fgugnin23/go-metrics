@@ -26,8 +26,10 @@ func TestSignedRequests(t *testing.T) {
 		status  int
 	}{
 		{"valid", []string{hash}, http.StatusOK},
-		{"missing", nil, http.StatusBadRequest},
+		{"unsigned", nil, http.StatusOK},
+		{"empty header", []string{""}, http.StatusBadRequest},
 		{"malformed", []string{"not-hex"}, http.StatusBadRequest},
+		{"invalid hex", []string{"zz" + hash[2:]}, http.StatusBadRequest},
 		{"duplicate", []string{hash, hash}, http.StatusBadRequest},
 		{"different key", []string{signature.Sign(body, "another-key")}, http.StatusBadRequest},
 		{"extra newline in signed data", []string{signature.Sign(append(body, '\n'), key)}, http.StatusBadRequest},
@@ -53,6 +55,25 @@ func TestSignedRequests(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestUnsignedQueryGetsSignedResponse(t *testing.T) {
+	const key = "test-key"
+	storage := repository.NewMemStorage()
+	_, err := storage.Update(t.Context(), testCounter("PollCount", 2))
+	require.NoError(t, err)
+	router := NewRouterWithConfig(service.NewMetricsService(storage), zerolog.Nop(), RouterConfig{Key: key})
+	req := httptest.NewRequest(http.MethodPost, "/value/", bytes.NewBufferString(`{"id":"PollCount","type":"counter"}`))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+
+	resp := rec.Result()
+	defer resp.Body.Close()
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	assert.Equal(t, "application/json", resp.Header.Get("Content-Type"))
+	assert.JSONEq(t, `{"id":"PollCount","type":"counter","delta":2}`, rec.Body.String())
+	assert.Equal(t, signature.Sign(rec.Body.Bytes(), key), resp.Header.Get("HashSHA256"))
 }
 
 func TestSignedGzip(t *testing.T) {

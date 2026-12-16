@@ -29,6 +29,9 @@ func signatureMiddleware(key string) func(http.Handler) http.Handler {
 
 func verifyRequest(r *http.Request, key string) bool {
 	values := r.Header.Values(signature.Header)
+	if len(values) == 0 {
+		return true
+	}
 	if len(values) != 1 || len(values[0]) != signature.HexSize {
 		return false
 	}
