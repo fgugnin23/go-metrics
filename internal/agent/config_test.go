@@ -26,21 +26,23 @@ func TestArgsConfigs(t *testing.T) {
 		},
 		{
 			name:      "custom flags",
-			args:      []string{"-a", "metrics.example:9090/", "-p", "3", "-r", "15"},
+			args:      []string{"-a", "metrics.example:9090/", "-p", "3", "-r", "15", "-k=flag-key"},
 			collector: CollectorConfig{PollInterval: 3 * time.Second},
 			sender: SenderConfig{
 				ReportInterval: 15 * time.Second,
 				ServerBaseURL:  "http://metrics.example:9090",
+				Key:            "flag-key",
 			},
 		},
 		{
 			name:      "environment overrides flags in seconds",
-			args:      []string{"-a", "metrics.example:9090", "-p", "3", "-r", "15"},
-			env:       map[string]string{config.EnvAddress: "env.example:9091/", config.EnvReportInterval: "30", config.EnvPollInterval: "5"},
+			args:      []string{"-a", "metrics.example:9090", "-p", "3", "-r", "15", "-k=flag-key"},
+			env:       map[string]string{config.EnvAddress: "env.example:9091/", config.EnvReportInterval: "30", config.EnvPollInterval: "5", "KEY": "env-key"},
 			collector: CollectorConfig{PollInterval: 5 * time.Second},
 			sender: SenderConfig{
 				ReportInterval: 30 * time.Second,
 				ServerBaseURL:  "http://env.example:9091",
+				Key:            "env-key",
 			},
 		},
 	}

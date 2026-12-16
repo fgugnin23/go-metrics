@@ -10,17 +10,30 @@ import (
 	"github.com/rs/zerolog"
 )
 
+type RouterConfig struct {
+	PingDatabase func(context.Context) error
+	Key          string
+}
+
 func NewRouter(service MetricsService, logger zerolog.Logger) *chi.Mux {
-	return NewRouterWithDatabase(service, logger, nil)
+	return NewRouterWithConfig(service, logger, RouterConfig{})
 }
 
 func NewRouterWithDatabase(service MetricsService, logger zerolog.Logger, pingDatabase func(context.Context) error) *chi.Mux {
+	return NewRouterWithConfig(service, logger, RouterConfig{PingDatabase: pingDatabase})
+}
+
+func NewRouterWithConfig(service MetricsService, logger zerolog.Logger, cfg RouterConfig) *chi.Mux {
 	metrics := NewMetricsHandler(service, logger)
 
 	router := chi.NewRouter()
-	router.Use(requestLogger(logger), recoverer(logger), gzipMiddleware, middleware.StripSlashes)
+	router.Use(requestLogger(logger))
+	if cfg.Key != "" {
+		router.Use(signatureMiddleware(cfg.Key))
+	}
+	router.Use(recoverer(logger), gzipMiddleware, middleware.StripSlashes)
 
-	router.Get("/ping", databasePingHandler(pingDatabase))
+	router.Get("/ping", databasePingHandler(cfg.PingDatabase))
 	router.Post("/update", metrics.UpdateJSON)
 	router.Post("/updates", metrics.UpdateBatchJSON)
 	router.Post("/value", metrics.GetJSON)

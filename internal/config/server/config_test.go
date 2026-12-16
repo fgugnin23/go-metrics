@@ -19,6 +19,17 @@ func TestParse(t *testing.T) {
 		want Config
 	}{
 		{name: "defaults", want: Config{StoreInterval: 300 * time.Second, Restore: true, RunAddr: "localhost:8080"}},
+		{
+			name: "signing key flag",
+			args: []string{"-k=flag-key"},
+			want: Config{StoreInterval: 300 * time.Second, Restore: true, RunAddr: "localhost:8080", Key: "flag-key"},
+		},
+		{
+			name: "signing key from environment overrides flag",
+			args: []string{"-k=flag-key"},
+			env:  map[string]string{"KEY": "env-key"},
+			want: Config{StoreInterval: 300 * time.Second, Restore: true, RunAddr: "localhost:8080", Key: "env-key"},
+		},
 		{name: "custom address", args: []string{"-a", "127.0.0.1:9090"}, want: Config{StoreInterval: 300 * time.Second, Restore: true, RunAddr: "127.0.0.1:9090"}},
 		{
 			name: "environment only",

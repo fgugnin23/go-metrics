@@ -3,6 +3,9 @@ package agent
 import (
 	"bytes"
 	"compress/gzip"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"math"
@@ -39,6 +42,7 @@ func (b *trackedResponseBody) Close() error {
 
 func TestReportRetriesDialFailure(t *testing.T) {
 	t.Parallel()
+	const key = "retry-key"
 	rec := &recorder{}
 	server := httptest.NewServer(rec)
 	defer server.Close()
@@ -54,6 +58,9 @@ func TestReportRetriesDialFailure(t *testing.T) {
 		if err != nil {
 			return nil, err
 		}
+		mac := hmac.New(sha256.New, []byte(key))
+		mac.Write(body)
+		assert.Equal(t, hex.EncodeToString(mac.Sum(nil)), req.Header.Get("HashSHA256"))
 		attempts = append(attempts, body)
 		if len(attempts) == 1 {
 			return &http.Response{Body: failedBody}, &net.OpError{Op: "dial", Err: syscall.ECONNREFUSED}
@@ -64,7 +71,7 @@ func TestReportRetriesDialFailure(t *testing.T) {
 	})
 
 	state := agentState{pollCount: CounterMetric{name: "PollCount", value: 7}}
-	require.NoError(t, state.report(client, SenderConfig{ServerBaseURL: server.URL}))
+	require.NoError(t, state.report(client, SenderConfig{ServerBaseURL: server.URL, Key: key}))
 	require.Len(t, attempts, 2)
 	assert.NotEmpty(t, attempts[0])
 	assert.Equal(t, attempts[0], attempts[1])
@@ -96,6 +103,7 @@ func TestSendBatch_GzipJSON(t *testing.T) {
 				assert.Equal(t, "application/json", r.Header.Get("Content-Type"))
 				assert.Equal(t, "gzip", r.Header.Get("Content-Encoding"))
 				assert.Equal(t, "gzip", r.Header.Get("Accept-Encoding"))
+				assert.Empty(t, r.Header.Values("HashSHA256"))
 				reader, err := gzip.NewReader(r.Body)
 				if !assert.NoError(t, err) {
 					w.WriteHeader(http.StatusBadRequest)
@@ -120,8 +128,8 @@ func TestSendBatch_GzipJSON(t *testing.T) {
 			}))
 			defer server.Close()
 
-			require.NoError(t, sendBatch(*server.Client(), server.URL, []models.Metrics{test.metric}))
-			require.NoError(t, sendBatch(*server.Client(), server.URL+"/", []models.Metrics{test.metric}))
+			require.NoError(t, sendBatch(*server.Client(), SenderConfig{ServerBaseURL: server.URL}, []models.Metrics{test.metric}))
+			require.NoError(t, sendBatch(*server.Client(), SenderConfig{ServerBaseURL: server.URL + "/"}, []models.Metrics{test.metric}))
 		})
 	}
 }
@@ -129,7 +137,7 @@ func TestSendBatch_GzipJSON(t *testing.T) {
 func TestSendBatch_RejectsUnencodableValue(t *testing.T) {
 	value := math.NaN()
 	metric := models.Metrics{ID: "Invalid", MType: models.Gauge, Value: &value}
-	err := sendBatch(http.Client{}, "http://localhost:8080", []models.Metrics{metric})
+	err := sendBatch(http.Client{}, DefaultSenderConfig(), []models.Metrics{metric})
 	require.ErrorContains(t, err, "encode metrics batch")
 }
 
