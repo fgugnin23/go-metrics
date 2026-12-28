@@ -17,7 +17,7 @@ import (
 func TestNewAgentState(t *testing.T) {
 	state := newAgentState()
 
-	assert.Len(t, state.gauges, len(runtimeGaugeNames))
+	assert.Empty(t, state.gauges)
 	assert.Equal(t, "PollCount", state.pollCount.name)
 	assert.Zero(t, state.pollCount.value)
 	assert.Equal(t, "RandomValue", state.randomValue.name)
@@ -27,17 +27,18 @@ func TestNewAgentState(t *testing.T) {
 func TestAgentState_Poll(t *testing.T) {
 	state := newAgentState()
 
-	state.poll()
+	state.recordPoll(runtimeGauges(t.Context()))
 
 	assert.Equal(t, int64(1), state.pollCount.value)
 	assert.Equal(t, int64(1), state.totalPolls)
+	assert.Len(t, state.gauges, len(runtimeGaugeNames))
 	assert.NotZero(t, state.randomValue.value)
 
 	alloc, ok := findGauge(state.gauges, "Alloc")
 	require.True(t, ok)
 	assert.Positive(t, alloc, "poll должен заполнять runtime-метрики")
 
-	state.poll()
+	state.recordPoll(runtimeGauges(t.Context()))
 
 	assert.Equal(t, int64(2), state.pollCount.value)
 	assert.Equal(t, int64(2), state.totalPolls)
@@ -89,10 +90,10 @@ func TestAgentState_Report_SendsAllMetrics(t *testing.T) {
 	defer server.Close()
 
 	state := newAgentState()
-	state.poll()
+	state.recordPoll(runtimeGauges(t.Context()))
 
 	cfg := SenderConfig{ServerBaseURL: server.URL}
-	err := state.report(*server.Client(), cfg)
+	err := state.report(t.Context(), *server.Client(), cfg)
 
 	require.NoError(t, err)
 
@@ -123,10 +124,10 @@ func TestAgentState_Report_ResetsPollCountDelta(t *testing.T) {
 	defer server.Close()
 
 	state := newAgentState()
-	state.poll()
-	state.poll()
+	state.recordPoll(runtimeGauges(t.Context()))
+	state.recordPoll(runtimeGauges(t.Context()))
 
-	require.NoError(t, state.report(*server.Client(), SenderConfig{ServerBaseURL: server.URL}))
+	require.NoError(t, state.report(t.Context(), *server.Client(), SenderConfig{ServerBaseURL: server.URL}))
 
 	assert.Zero(t, state.pollCount.value, "после успешной отправки приращение сбрасывается")
 	assert.Equal(t, int64(2), state.totalPolls, "общее число опросов не сбрасывается")
@@ -140,17 +141,17 @@ func TestAgentState_Report_KeepsPollCountDeltaOnError(t *testing.T) {
 	defer failing.Close()
 
 	state := newAgentState()
-	state.poll()
+	state.recordPoll(runtimeGauges(t.Context()))
 
-	require.Error(t, state.report(*failing.Client(), SenderConfig{ServerBaseURL: failing.URL}))
+	require.Error(t, state.report(t.Context(), *failing.Client(), SenderConfig{ServerBaseURL: failing.URL}))
 	assert.Equal(t, int64(1), state.pollCount.value, "недоставленное приращение сохраняется")
 
 	rec := &recorder{}
 	server := httptest.NewServer(rec)
 	defer server.Close()
 
-	state.poll()
-	require.NoError(t, state.report(*server.Client(), SenderConfig{ServerBaseURL: server.URL}))
+	state.recordPoll(runtimeGauges(t.Context()))
+	require.NoError(t, state.report(t.Context(), *server.Client(), SenderConfig{ServerBaseURL: server.URL}))
 
 	assert.Equal(t, []int64{2}, pollCountValues(rec), "приращение уходит целиком следующей отправкой")
 }
@@ -165,10 +166,10 @@ func TestAgentState_PollCountSumMatchesTotalPolls(t *testing.T) {
 	state := newAgentState()
 
 	for poll := 0; poll < 20; poll++ {
-		state.poll()
+		state.recordPoll(runtimeGauges(t.Context()))
 
 		if shouldReport(state.totalPolls, collectorCfg.PollInterval, senderCfg.ReportInterval) {
-			require.NoError(t, state.report(*server.Client(), senderCfg))
+			require.NoError(t, state.report(t.Context(), *server.Client(), senderCfg))
 		}
 	}
 
@@ -192,8 +193,8 @@ func TestAgentState_Report_StopsAfterBatchFailure(t *testing.T) {
 			w.WriteHeader(status)
 		}))
 		state := newAgentState()
-		state.poll()
-		err := state.report(*server.Client(), SenderConfig{ServerBaseURL: server.URL})
+		state.recordPoll(runtimeGauges(t.Context()))
+		err := state.report(t.Context(), *server.Client(), SenderConfig{ServerBaseURL: server.URL})
 		server.Close()
 		require.Error(t, err)
 		assert.Equal(t, []string{"/updates/"}, paths)
@@ -207,7 +208,7 @@ func TestAgentState_Report_SkipsEmptyBatch(t *testing.T) {
 	}))
 	defer server.Close()
 	var state agentState
-	require.NoError(t, state.report(*server.Client(), SenderConfig{ServerBaseURL: server.URL}))
+	require.NoError(t, state.report(t.Context(), *server.Client(), SenderConfig{ServerBaseURL: server.URL}))
 }
 
 func TestAgentState_Report_KeepsDeltaOnRedirect(t *testing.T) {
@@ -220,8 +221,8 @@ func TestAgentState_Report_KeepsDeltaOnRedirect(t *testing.T) {
 	}))
 	defer server.Close()
 	state := newAgentState()
-	state.poll()
-	require.Error(t, state.report(*server.Client(), SenderConfig{ServerBaseURL: server.URL}))
+	state.recordPoll(runtimeGauges(t.Context()))
+	require.Error(t, state.report(t.Context(), *server.Client(), SenderConfig{ServerBaseURL: server.URL}))
 	assert.Equal(t, int64(1), state.pollCount.value)
 }
 
@@ -232,6 +233,7 @@ func TestDefaultConfigs(t *testing.T) {
 	assert.Equal(t, 2*time.Second, collectorCfg.PollInterval)
 	assert.Equal(t, 10*time.Second, senderCfg.ReportInterval)
 	assert.Equal(t, "http://localhost:8080", senderCfg.ServerBaseURL)
+	assert.Equal(t, 1, senderCfg.RateLimit)
 }
 
 func pollCountValues(rec *recorder) []int64 {

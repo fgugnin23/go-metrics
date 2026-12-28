@@ -10,6 +10,7 @@ type SenderConfig struct {
 	ReportInterval time.Duration
 	ServerBaseURL  string
 	Key            string
+	RateLimit      int
 }
 
 type CollectorConfig struct {
@@ -20,6 +21,7 @@ func DefaultSenderConfig() SenderConfig {
 	return SenderConfig{
 		ReportInterval: 10 * time.Second,
 		ServerBaseURL:  "http://localhost:8080",
+		RateLimit:      config.DefaultRateLimit,
 	}
 }
 
@@ -34,6 +36,7 @@ func ArgsSenderConfig(cfg config.Config) SenderConfig {
 		ReportInterval: time.Duration(cfg.ReportInterval) * time.Second,
 		ServerBaseURL:  cfg.ServerAddr,
 		Key:            cfg.Key,
+		RateLimit:      cfg.RateLimit,
 	}
 }
 

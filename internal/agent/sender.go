@@ -3,9 +3,11 @@ package agent
 import (
 	"bytes"
 	"compress/gzip"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"strings"
 
@@ -14,7 +16,34 @@ import (
 	"github.com/fgugnin23/go-metrics/internal/signature"
 )
 
-func sendBatch(client http.Client, cfg SenderConfig, metrics []models.Metrics) error {
+func sendReports(ctx context.Context, cfg SenderConfig, jobs <-chan agentState, unsent chan<- int64) {
+	client := http.Client{}
+	for {
+		var snapshot agentState
+		select {
+		case <-ctx.Done():
+			return
+		case snapshot = <-jobs:
+		}
+
+		err := snapshot.report(ctx, client, cfg)
+		if err == nil {
+			log.Println("Метрики отправлены на сервер, всего опросов:", snapshot.totalPolls)
+			continue
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		log.Println("Ошибка при отправке метрик:", err)
+		select {
+		case unsent <- snapshot.pollCount.value:
+		case <-ctx.Done():
+			return
+		}
+	}
+}
+
+func sendBatch(ctx context.Context, client http.Client, cfg SenderConfig, metrics []models.Metrics) error {
 	body, err := json.Marshal(metrics)
 	if err != nil {
 		return fmt.Errorf("encode metrics batch: %w", err)
@@ -31,7 +60,7 @@ func sendBatch(client http.Client, cfg SenderConfig, metrics []models.Metrics) e
 		return fmt.Errorf("compress request %s: %w", url, err)
 	}
 
-	req, err := http.NewRequest(http.MethodPost, url, bytes.NewReader(compressed.Bytes()))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(compressed.Bytes()))
 	if err != nil {
 		return fmt.Errorf("build request %s: %w", url, err)
 	}

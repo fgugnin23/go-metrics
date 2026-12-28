@@ -71,7 +71,7 @@ func TestReportRetriesDialFailure(t *testing.T) {
 	})
 
 	state := agentState{pollCount: CounterMetric{name: "PollCount", value: 7}}
-	require.NoError(t, state.report(client, SenderConfig{ServerBaseURL: server.URL, Key: key}))
+	require.NoError(t, state.report(t.Context(), client, SenderConfig{ServerBaseURL: server.URL, Key: key}))
 	require.Len(t, attempts, 2)
 	assert.NotEmpty(t, attempts[0])
 	assert.Equal(t, attempts[0], attempts[1])
@@ -128,8 +128,8 @@ func TestSendBatch_GzipJSON(t *testing.T) {
 			}))
 			defer server.Close()
 
-			require.NoError(t, sendBatch(*server.Client(), SenderConfig{ServerBaseURL: server.URL}, []models.Metrics{test.metric}))
-			require.NoError(t, sendBatch(*server.Client(), SenderConfig{ServerBaseURL: server.URL + "/"}, []models.Metrics{test.metric}))
+			require.NoError(t, sendBatch(t.Context(), *server.Client(), SenderConfig{ServerBaseURL: server.URL}, []models.Metrics{test.metric}))
+			require.NoError(t, sendBatch(t.Context(), *server.Client(), SenderConfig{ServerBaseURL: server.URL + "/"}, []models.Metrics{test.metric}))
 		})
 	}
 }
@@ -137,7 +137,7 @@ func TestSendBatch_GzipJSON(t *testing.T) {
 func TestSendBatch_RejectsUnencodableValue(t *testing.T) {
 	value := math.NaN()
 	metric := models.Metrics{ID: "Invalid", MType: models.Gauge, Value: &value}
-	err := sendBatch(http.Client{}, DefaultSenderConfig(), []models.Metrics{metric})
+	err := sendBatch(t.Context(), http.Client{}, DefaultSenderConfig(), []models.Metrics{metric})
 	require.ErrorContains(t, err, "encode metrics batch")
 }
 
@@ -157,12 +157,12 @@ func TestAgentState_Report_GzipJSONRoundTrip(t *testing.T) {
 		randomValue: GaugeMetric{name: "RandomValue", value: -0.25},
 	}
 	cfg := SenderConfig{ServerBaseURL: server.URL}
-	require.NoError(t, state.report(*server.Client(), cfg))
+	require.NoError(t, state.report(t.Context(), *server.Client(), cfg))
 	assert.Zero(t, state.pollCount.value)
 
 	state.gauges[0].value = 2.5
 	state.pollCount.value = 3
-	require.NoError(t, state.report(*server.Client(), cfg))
+	require.NoError(t, state.report(t.Context(), *server.Client(), cfg))
 	assert.Zero(t, state.pollCount.value)
 
 	for _, test := range []struct {
