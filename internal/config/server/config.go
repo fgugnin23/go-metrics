@@ -10,6 +10,7 @@ import (
 
 const (
 	EnvAddress         = "ADDRESS"
+	EnvKey             = "KEY"
 	EnvDatabaseDSN     = "DATABASE_DSN"
 	EnvStoreInterval   = "STORE_INTERVAL"
 	EnvFileStoragePath = "FILE_STORAGE_PATH"
@@ -18,6 +19,7 @@ const (
 
 type Config struct {
 	RunAddr         string
+	Key             string
 	DatabaseDSN     string
 	StoreInterval   time.Duration
 	FileStoragePath string
@@ -29,6 +31,7 @@ func Parse(args []string, lookupEnv func(string) (string, bool)) (Config, error)
 	var seconds int64
 	flags := flag.NewFlagSet("server", flag.ContinueOnError)
 	flags.StringVar(&cfg.RunAddr, "a", "localhost:8080", "address and port to run server")
+	flags.StringVar(&cfg.Key, "k", "", "shared HMAC-SHA256 key")
 	flags.StringVar(&cfg.DatabaseDSN, "d", "", "PostgreSQL connection string (takes precedence over file storage)")
 	flags.Int64Var(&seconds, "i", 300, "storage interval in seconds (0 saves after every update)")
 	flags.StringVar(&cfg.FileStoragePath, "f", "", "metrics snapshot file when PostgreSQL is unset (leave empty for memory)")
@@ -38,6 +41,9 @@ func Parse(args []string, lookupEnv func(string) (string, bool)) (Config, error)
 	}
 	if raw, ok := lookupEnv(EnvAddress); ok && raw != "" {
 		cfg.RunAddr = raw
+	}
+	if raw, ok := lookupEnv(EnvKey); ok && raw != "" {
+		cfg.Key = raw
 	}
 	if raw, ok := lookupEnv(EnvDatabaseDSN); ok && raw != "" {
 		cfg.DatabaseDSN = raw

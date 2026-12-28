@@ -10,14 +10,19 @@ import (
 
 const (
 	EnvAddress        = "ADDRESS"
+	EnvKey            = "KEY"
 	EnvReportInterval = "REPORT_INTERVAL"
 	EnvPollInterval   = "POLL_INTERVAL"
+	EnvRateLimit      = "RATE_LIMIT"
+	DefaultRateLimit  = 1
 )
 
 type Config struct {
 	ServerAddr     string
+	Key            string
 	ReportInterval int64
 	PollInterval   int64
+	RateLimit      int
 }
 
 type serverURL struct {
@@ -60,8 +65,10 @@ func Parse(args []string, getenv func(string) string) (Config, error) {
 	flags := flag.NewFlagSet("agent", flag.ContinueOnError)
 
 	flags.Var(serverURL{value: &cfg.ServerAddr}, "a", "address and port to metrics server")
+	flags.StringVar(&cfg.Key, "k", "", "shared HMAC-SHA256 key")
 	flags.Int64Var(&cfg.ReportInterval, "r", 10, "interval between metric reports in seconds")
 	flags.Int64Var(&cfg.PollInterval, "p", 2, "interval between metric polls in seconds")
+	flags.IntVar(&cfg.RateLimit, "l", DefaultRateLimit, "maximum number of concurrent requests to the metrics server")
 	if err := flags.Parse(args); err != nil {
 		return Config{}, err
 	}
@@ -70,6 +77,10 @@ func Parse(args []string, getenv func(string) string) (Config, error) {
 		if err := (serverURL{value: &cfg.ServerAddr}).Set(raw); err != nil {
 			return Config{}, fmt.Errorf("%s: %w", EnvAddress, err)
 		}
+	}
+
+	if raw := getenv(EnvKey); raw != "" {
+		cfg.Key = raw
 	}
 
 	if raw := getenv(EnvReportInterval); raw != "" {
@@ -86,6 +97,17 @@ func Parse(args []string, getenv func(string) string) (Config, error) {
 			return Config{}, fmt.Errorf("%s: %w", EnvPollInterval, err)
 		}
 		cfg.PollInterval = interval
+	}
+
+	if raw := getenv(EnvRateLimit); raw != "" {
+		limit, err := strconv.Atoi(raw)
+		if err != nil {
+			return Config{}, fmt.Errorf("%s: %w", EnvRateLimit, err)
+		}
+		cfg.RateLimit = limit
+	}
+	if cfg.RateLimit <= 0 {
+		return Config{}, fmt.Errorf("лимит одновременных запросов (-l или %s) должен быть положительным", EnvRateLimit)
 	}
 
 	return cfg, nil
